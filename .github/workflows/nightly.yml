@@ -1,4 +1,4 @@
-# Every night (and on demand from the Actions tab): far longer random-history
+# Twice a week (and on demand from the Actions tab): far longer random-history
 # and fuzzing runs than on each push, each browser test twice to catch flaky
 # ones, two Node versions, and the live site. A failure opens a GitHub issue
 # (you get an email); it closes by itself once the night is green again.
@@ -6,7 +6,7 @@ name: Nightly
 
 on:
   schedule:
-    - cron: "30 21 * * *" # 3:00 am India
+    - cron: "30 21 * * 2,5" # 3:00 am India on Wednesday and Saturday (fits the private repo's free minutes)
   workflow_dispatch:
 
 permissions:
