@@ -1,11 +1,11 @@
-# Weekly: how good are the tests? Stryker plants thousands of small bugs in
+# Monthly: how good are the tests? Stryker plants thousands of small bugs in
 # the calculation code and counts how many the tests catch. The score and the
 # bugs that slipped through are in the run summary and the report artifact.
 name: Test strength (mutation)
 
 on:
   schedule:
-    - cron: "0 20 * * 6" # Sunday 1:30 am India
+    - cron: "0 20 1 * *" # 2nd of each month, 1:30 am India
   workflow_dispatch:
 
 permissions:

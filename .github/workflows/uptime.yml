@@ -1,10 +1,10 @@
-# Every hour: is the live site up and answering? One issue while it is down,
+# Every 4 hours (each deploy is also checked right away by After deploy): is the live site up and answering? One issue while it is down,
 # closed by itself when it is back.
 name: Uptime
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "17 */4 * * *"
   workflow_dispatch:
 
 permissions:

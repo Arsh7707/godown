@@ -13,6 +13,7 @@ import { ToastProvider } from "@/components/ui/feedback";
 const CHROME = "#f4f3ef";
 
 export const metadata: Metadata = {
+  robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
   title: "Godown",
   description: "Orders, dispatches and pending balances for your business",
   applicationName: "Godown",
