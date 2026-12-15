@@ -237,7 +237,6 @@ export async function updateItem(
   });
 }
 
-/** Rename a product: every colour/size follows ("Vistara · Red" → "Vistara Plus · Red"). */
 /** GST rates in use since the 2025 changes; any rate from 0 to 100 is accepted. */
 export const GST_RATES = [0, 3, 5, 18, 40];
 
@@ -264,6 +263,7 @@ export async function setProductTax(db: Db, ctx: Ctx, product: string, input: { 
   });
 }
 
+/** Rename a product: every colour/size follows ("Vistara · Red" → "Vistara Plus · Red"). */
 export async function renameProduct(db: Db, ctx: Ctx, oldProduct: string, newProduct: string) {
   requireOwner(ctx);
   const np = newProduct.trim();
