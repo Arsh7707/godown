@@ -104,3 +104,13 @@ export const unitLabel = (unit: string | null | undefined, itemUnit: string) => 
 
 /** Key for balances/stock per item and unit. */
 export const unitKey = (itemId: string, unit: string | null | undefined) => `${itemId}|${unit ?? ""}`;
+
+/**
+ * Whether text can be an item's own unit: one short word as people say it, in
+ * any script ("pcs", "Pcs.", "नग", "ਬੋਰਾ"), at most 12 letters, no digits or
+ * symbols. Stops ids, numbers and sentences being saved as a unit and then shown
+ * on every stock screen. Units are still saved as said, never converted (ADR 0003).
+ */
+export function isItemUnit(raw: string): boolean {
+  return /^[\p{L}\p{M}]{1,12}\.?$/u.test(raw.trim());
+}

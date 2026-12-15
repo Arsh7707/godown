@@ -20,7 +20,7 @@ import { normalizeName } from "@/lib/normalize";
 import { displayScript } from "@/lib/script";
 import { phoneticKey } from "@/lib/translit";
 import { centiToDecimal, formatQty, toCenti } from "@/lib/qty";
-import { canonicalUnit, storedUnit, unitKey, unitLabel } from "@/lib/units";
+import { canonicalUnit, isItemUnit, storedUnit, unitKey, unitLabel } from "@/lib/units";
 import { assertEntryDate, todayIST } from "@/lib/dates";
 import { stateForGstin, maskAadhaar } from "@/lib/india";
 import { matchMention, type CatalogEntry } from "@/extraction/matcher";
@@ -557,6 +557,7 @@ export async function planItems(db: Db, ctx: Ctx, input: Row[], opts: ItemOption
       if (u === undefined) return { ...row, status: "error", error: "UNIT_MISMATCH", targetId: target.id, targetName: target.name, notes: [...row.notes, { code: "ITEM_UNIT", detail: `${d.unit} ≠ ${target.unit}` }] };
       lineUnit = u;
     } else {
+      if (d.unit && !isItemUnit(d.unit)) return { ...row, status: "error", error: "INVALID_UNIT", notes: [...row.notes, { code: "ITEM_UNIT", detail: d.unit }] };
       const sibling = productUnit.get(normalizeName(d.product));
       itemUnit = d.unit ?? sibling ?? canonicalUnit(opts.defaultUnit || "pcs");
       if (!d.unit && !sibling) row.notes.push({ code: "UNIT_DEFAULTED", detail: itemUnit });
