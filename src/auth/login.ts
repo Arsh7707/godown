@@ -1,7 +1,7 @@
 /**
  * Phone + one-time code login. Framework-free so it can be tested directly.
  */
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { companies, otpChallenges, sessions, users } from "@/db/schema";
 import { normalizePhone } from "@/lib/phone";
@@ -119,21 +119,44 @@ export async function verifyCode(db: Db, input: { phone: string; code: string; c
     .limit(1);
   // Only the latest code counts; a newer request replaces older codes.
   if (!challenge || challenge.consumedAt || challenge.expiresAt <= now) throw new LoginFailure("CODE_EXPIRED");
-  if (challenge.attempts >= MAX_ATTEMPTS) throw new LoginFailure("TOO_MANY_ATTEMPTS");
-  if (!hmacEquals(`${phone}:${input.code.trim()}`, challenge.codeHash)) {
-    await db.update(otpChallenges).set({ attempts: challenge.attempts + 1 }).where(eq(otpChallenges.id, challenge.id));
-    throw new LoginFailure(challenge.attempts + 1 >= MAX_ATTEMPTS ? "TOO_MANY_ATTEMPTS" : "CODE_WRONG");
+
+  // Reserve an attempt before comparing, in one conditional statement, so
+  // requests arriving together can't each read a stale count and all be checked.
+  const [reserved] = await db
+    .update(otpChallenges)
+    .set({ attempts: sql`${otpChallenges.attempts} + 1` })
+    .where(and(eq(otpChallenges.id, challenge.id), sql`${otpChallenges.attempts} < ${MAX_ATTEMPTS}`, isNull(otpChallenges.consumedAt)))
+    .returning({ attempts: otpChallenges.attempts });
+  if (!reserved) {
+    const [latest] = await db.select({ consumedAt: otpChallenges.consumedAt }).from(otpChallenges).where(eq(otpChallenges.id, challenge.id));
+    throw new LoginFailure(latest?.consumedAt ? "CODE_EXPIRED" : "TOO_MANY_ATTEMPTS");
   }
+  if (!hmacEquals(`${phone}:${input.code.trim()}`, challenge.codeHash)) {
+    throw new LoginFailure(reserved.attempts >= MAX_ATTEMPTS ? "TOO_MANY_ATTEMPTS" : "CODE_WRONG");
+  }
+  // A right code doesn't use up a try.
+  const refund = () =>
+    db
+      .update(otpChallenges)
+      .set({ attempts: sql`greatest(${otpChallenges.attempts} - 1, 0)` })
+      .where(eq(otpChallenges.id, challenge.id));
 
   const memberships = await activeMemberships(db, phone);
   if (!memberships.length) throw new LoginFailure("NOT_REGISTERED");
   const member = input.companyId ? memberships.find((m) => m.companyId === input.companyId) : memberships.length === 1 ? memberships[0] : undefined;
   if (!member) {
     // Same person in several businesses: ask which one, without using up the code.
+    await refund();
     throw new LoginFailure("CHOOSE_COMPANY", { companies: memberships.map((m) => ({ id: m.companyId, name: m.companyName })) });
   }
 
-  await db.update(otpChallenges).set({ consumedAt: now }).where(eq(otpChallenges.id, challenge.id));
+  // Only one request can consume the code, so one code opens at most one session.
+  const [consumed] = await db
+    .update(otpChallenges)
+    .set({ consumedAt: now })
+    .where(and(eq(otpChallenges.id, challenge.id), isNull(otpChallenges.consumedAt)))
+    .returning({ id: otpChallenges.id });
+  if (!consumed) throw new LoginFailure("CODE_EXPIRED");
   const token = newToken();
   await db.insert(sessions).values({
     tokenHash: hmac(token),
