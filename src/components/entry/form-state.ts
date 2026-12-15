@@ -1,6 +1,7 @@
 import type { Candidate } from "@/extraction/matcher";
 import type { Draft } from "@/extraction/types";
 import type { InputMethod } from "@/ledger/service";
+import type { OrderCreateInput } from "@/contracts/orders";
 import { storedUnit } from "@/lib/units";
 
 /** What is being entered: an order, a dispatch, goods coming in, or a stock count. */
@@ -108,7 +109,8 @@ export function payload(kind: FormKind, f: FormState, src: EntrySource, applyUnm
     ],
     lines: f.lines
       .filter((l) => l.itemId && l.quantity.trim())
-      .map((l) => ({ itemId: l.itemId!, quantity: l.quantity.trim(), unit: l.unit ?? null, ...(l.orderLineId ? { orderLineId: l.orderLineId } : {}) })),
+      // Lines in the shape the order/dispatch routes check (src/contracts/orders.ts).
+      .map((l) => ({ itemId: l.itemId!, quantity: l.quantity.trim(), unit: l.unit ?? null, ...(l.orderLineId ? { orderLineId: l.orderLineId } : {}) }) satisfies OrderCreateInput["lines"][number]),
   };
 }
 

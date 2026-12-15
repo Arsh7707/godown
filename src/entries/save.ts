@@ -27,7 +27,7 @@ export interface SaveBody {
   sourceAttachmentId?: string | null;
   sourceText?: string | null;
   applyUnmatched?: boolean;
-  lines: { itemId: string; quantity: string; unit?: string | null }[];
+  lines: { itemId: string; quantity: string | number; unit?: string | null; orderLineId?: string }[];
   /** Picked suggestions with what was written/said, to learn as extra names. */
   learn?: unknown;
 }
@@ -67,7 +67,7 @@ export async function saveEntry(user: SessionUser, kind: "order" | "dispatch", b
 }
 
 /** Share line for a party's entry, with balances as they are now. */
-export async function buildShare(user: SessionUser, kind: "order" | "dispatch", partyId: string, entryLines: { itemId: string; quantity: string; unit?: string | null }[]) {
+export async function buildShare(user: SessionUser, kind: "order" | "dispatch", partyId: string, entryLines: { itemId: string; quantity: string | number; unit?: string | null }[]) {
   const ctx = ctxFor(user);
   const itemIds = [...new Set(entryLines.map((l) => l.itemId))];
   const [[party], its, pending] = await Promise.all([
