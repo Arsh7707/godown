@@ -10,7 +10,8 @@
  *   waits in the Inbox for the user to confirm; nothing is saved unreviewed.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { currentFirm, NetworkError, postJson, upload } from "./api";
+import { currentFirm, NetworkError, postJson, RetryableError, upload, type ApiResult } from "./api";
+import { backoffMs, MAX_SERVER_TRIES } from "./retry";
 
 /** Name of the firm this screen belongs to (set by the root layout). */
 export function currentFirmName(): string | null {
@@ -36,6 +37,8 @@ export type OutboxItem = FirmStamp &
       label: string;
       state: "queued" | "done" | "failed";
       error?: string;
+      /** Server-side failures so far (busy, down); lost connections don't count. */
+      tries?: number;
       share?: { text: string; url: string };
       createdAt: number;
     }
@@ -54,6 +57,8 @@ export type OutboxItem = FirmStamp &
       attachmentId?: string;
       state: "queued" | "read" | "failed";
       error?: string;
+      /** Server-side failures so far (busy, down); lost connections don't count. */
+      tries?: number;
       createdAt: number;
     }
   );
@@ -95,7 +100,7 @@ export async function put(item: NewOutboxItem) {
   const stamp = item.firm !== undefined ? {} : { firm: currentFirm(), firmName: currentFirmName() };
   await tx("readwrite", (s) => s.put({ ...item, ...stamp, createdAt: item.createdAt ?? Date.now() }));
   await refresh();
-  void sync();
+  void sync({ force: true });
 }
 export async function get(id: string): Promise<OutboxItem | undefined> {
   return (await tx("readonly", (s) => s.get(id))) as OutboxItem | undefined;
@@ -122,31 +127,55 @@ export function useOutbox(): OutboxItem[] {
 const EMPTY: OutboxItem[] = [];
 
 let running = false;
-/** Sends everything queued, oldest first. Stops at the first network failure; retried later. */
-export async function sync(): Promise<void> {
+/** Failed rounds in a row, and when the next unprompted round may start. */
+let failures = 0;
+let holdUntil = 0;
+
+function holdOff() {
+  failures++;
+  holdUntil = Date.now() + backoffMs(failures);
+}
+
+/** A server-side failure: try again later, or after too many tries show the entry as needing attention. */
+async function serverFailed(item: OutboxItem, code: string, extra: Partial<OutboxItem> = {}) {
+  const tries = (item.tries ?? 0) + 1;
+  const next = tries >= MAX_SERVER_TRIES ? { state: "failed" as const, error: code, tries } : { error: code, tries };
+  await tx("readwrite", (s) => s.put({ ...item, ...extra, ...next } as OutboxItem));
+  holdOff();
+}
+
+/**
+ * Sends everything queued, oldest first. A lost connection, a timeout or a busy
+ * server stops the round; the next one waits longer each time (up to 5 minutes)
+ * unless `force` (the person just saved something, or the phone came back online).
+ * Only answers about the entry itself mark it "failed" at once.
+ */
+export async function sync(opts: { force?: boolean } = {}): Promise<void> {
   if (running || typeof indexedDB === "undefined") return;
+  if (!opts.force && Date.now() < holdUntil) return;
   running = true;
   try {
     await refresh();
     const here = currentFirm();
+    let stopped = false;
     for (const item of snapshot) {
       if (item.state !== "queued") continue;
       // Made in another firm: wait until the app is in that firm again.
       if (item.firm && here && item.firm !== here) continue;
       const firm = item.firm ?? null;
       try {
+        let r: ApiResult<{ share: { text: string; url: string } }>;
+        let attachmentId: string | undefined;
         if (item.type === "save") {
           const url = item.kind === "order" ? "/api/orders" : item.kind === "dispatch" ? "/api/dispatches" : "/api/stock";
-          const r = await postJson<{ share: { text: string; url: string } }>(url, item.body, { firm });
-          if (!r.ok && r.code === "FIRM_CHANGED") continue;
-          await tx("readwrite", (s) => s.put(r.ok ? { ...item, state: "done", share: r.share } : { ...item, state: "failed", error: r.code }));
+          r = await postJson<{ share: { text: string; url: string } }>(url, item.body, { firm });
         } else {
-          let attachmentId = item.attachmentId;
+          attachmentId = item.attachmentId;
           if (item.blob && item.blobKind && !attachmentId) {
             attachmentId = await upload(item.captureId, item.blobKind, item.blob, firm);
             await tx("readwrite", (s) => s.put({ ...item, attachmentId }));
           }
-          const r = await postJson("/api/extract", {
+          r = await postJson("/api/extract", {
             captureId: item.captureId,
             kind: item.kind === "receipt" || item.kind === "count" ? "stock" : item.kind,
             inputMethod: item.inputMethod,
@@ -156,16 +185,38 @@ export async function sync(): Promise<void> {
             audioSeconds: item.audioSeconds,
             defaultDate: item.defaultDate,
           }, { firm });
-          if (!r.ok && r.code === "FIRM_CHANGED") continue;
+        }
+        if (!r.ok && r.code === "FIRM_CHANGED") continue;
+        if (!r.ok && r.retryable) {
+          await serverFailed(item, r.code, item.type === "capture" ? { attachmentId } : {});
+          stopped = true;
+          break;
+        }
+        if (item.type === "save") {
+          await tx("readwrite", (s) => s.put(r.ok ? { ...item, state: "done", share: r.share } : { ...item, state: "failed", error: r.code }));
+        } else {
           // The stored reading is fetched again (free, idempotent) when the user opens it from the Inbox.
           await tx("readwrite", (s) => s.put(r.ok ? { ...item, attachmentId, blob: undefined, state: "read" } : { ...item, attachmentId, state: "failed", error: r.code }));
         }
       } catch (e) {
-        if (e instanceof NetworkError) break;
+        if (e instanceof NetworkError) {
+          holdOff();
+          stopped = true;
+          break;
+        }
+        if (e instanceof RetryableError) {
+          await serverFailed(item, e.message);
+          stopped = true;
+          break;
+        }
         if (e instanceof Error && e.message === "FIRM_CHANGED") continue;
         await tx("readwrite", (s) => s.put({ ...item, state: "failed", error: e instanceof Error ? e.message : "UNKNOWN" }));
       }
       await refresh();
+    }
+    if (!stopped) {
+      failures = 0;
+      holdUntil = 0;
     }
     // Forget sent entries after a day.
     for (const item of snapshot) if (item.type === "save" && item.state === "done" && Date.now() - item.createdAt > 86_400_000) await tx("readwrite", (s) => s.delete(item.id));
@@ -175,23 +226,27 @@ export async function sync(): Promise<void> {
   }
 }
 
-/** Keeps syncing while the app is open: on load, when back online, when reopened, and every 30s. */
+/**
+ * Keeps syncing while the app is open: on load, when back online, when
+ * reopened (these three right away), and every 30s (respecting the backoff).
+ */
 export function useAutoSync() {
   const [online, setOnline] = useState(true);
   useEffect(() => {
     const go = () => void sync();
+    const now = () => void sync({ force: true });
     const on = () => {
       setOnline(true);
-      go();
+      now();
     };
     const off = () => setOnline(false);
-    const vis = () => document.visibilityState === "visible" && go();
+    const vis = () => document.visibilityState === "visible" && now();
     const t0 = setTimeout(() => setOnline(navigator.onLine), 0);
     window.addEventListener("online", on);
     window.addEventListener("offline", off);
     document.addEventListener("visibilitychange", vis);
     const timer = setInterval(go, 30_000);
-    go();
+    now();
     return () => {
       clearTimeout(t0);
       window.removeEventListener("online", on);
