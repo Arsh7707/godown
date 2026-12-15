@@ -111,13 +111,31 @@ export class WhatsAppOtpProvider implements OtpProvider {
   }
 }
 
+type Env = Record<string, string | undefined>;
+
+/**
+ * The shared code asked for while login codes are shown on screen, or
+ * undefined when none is needed (codes go by WhatsApp, or a local/preview
+ * deployment without one).
+ */
+export function devAccessCode(env: Env = process.env): string | undefined {
+  if (env.OTP_DEV_MODE !== "true") return undefined;
+  return env.TEST_ACCESS_CODE?.trim() || undefined;
+}
+
 /**
  * Which way codes go, from the settings:
  * OTP_DEV_MODE=true → shown on screen (testing, previews);
  * WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID → WhatsApp.
+ * On the production deployment, on-screen codes need TEST_ACCESS_CODE: without
+ * one, no code is handed out at all.
  */
-export function otpProvider(env: Record<string, string | undefined> = process.env): OtpProvider {
-  if (env.OTP_DEV_MODE === "true") return new DevOtpProvider();
+export function otpProvider(env: Env = process.env): OtpProvider {
+  if (env.OTP_DEV_MODE === "true") {
+    if (env.VERCEL_ENV === "production" && !devAccessCode(env))
+      throw new Error("OTP_DEV_MODE is on in production without TEST_ACCESS_CODE. Set TEST_ACCESS_CODE, or set up WhatsApp and turn OTP_DEV_MODE off.");
+    return new DevOtpProvider();
+  }
   const token = env.WHATSAPP_ACCESS_TOKEN?.trim();
   const phoneNumberId = env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   if (token && phoneNumberId)

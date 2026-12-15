@@ -1,6 +1,6 @@
 import { db } from "@/db/client";
 import { LoginFailure, requestCode, whyNotRegistered } from "@/auth/login";
-import { otpProvider } from "@/auth/otp-provider";
+import { devAccessCode, otpProvider } from "@/auth/otp-provider";
 import { fail, json, readJson } from "@/lib/api";
 
 export async function POST(req: Request) {
@@ -8,7 +8,7 @@ export async function POST(req: Request) {
   try {
     const r = await requestCode(db, otpProvider(), { phone: String(body.phone ?? ""), accessCode: typeof body.accessCode === "string" ? body.accessCode : undefined }, {
       // While codes are shown on screen (testing), a shared access code keeps strangers out.
-      requiredAccessCode: process.env.OTP_DEV_MODE === "true" ? process.env.TEST_ACCESS_CODE || undefined : undefined,
+      requiredAccessCode: devAccessCode(),
     });
     return json({ ok: true, phone: r.phone, devCode: r.showCode, channel: r.channel });
   } catch (e) {

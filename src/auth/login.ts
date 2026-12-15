@@ -5,7 +5,7 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { companies, otpChallenges, sessions, users } from "@/db/schema";
 import { normalizePhone } from "@/lib/phone";
-import { hmac, hmacEquals, newOtpCode, newToken } from "./crypto";
+import { accessCodeMatches, hmac, hmacEquals, newOtpCode, newToken } from "./crypto";
 import { OtpSendError, type OtpProvider } from "./otp-provider";
 
 export const OTP_TTL_MS = 10 * 60_000;
@@ -73,9 +73,7 @@ export async function requestCode(
   opts: { requiredAccessCode?: string; now?: Date } = {},
 ) {
   const now = opts.now ?? new Date();
-  // Phones capitalise the first letter and add a space after a word; a saved setting can end in a line break.
-  const same = (a: string | undefined, b: string) => (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
-  if (opts.requiredAccessCode?.trim() && !same(input.accessCode, opts.requiredAccessCode)) throw new LoginFailure("ACCESS_CODE");
+  if (opts.requiredAccessCode?.trim() && !accessCodeMatches(input.accessCode, opts.requiredAccessCode)) throw new LoginFailure("ACCESS_CODE");
   const phone = normalizePhone(input.phone);
   if (!phone) throw new LoginFailure("INVALID_PHONE");
   const memberships = await activeMemberships(db, phone);
