@@ -114,7 +114,7 @@ export function findHeaderRow(rows: string[][]): number {
 }
 
 /** Totals and sub-totals at the bottom of exported reports are not rows to import. */
-export function isTotalRow(cells: string[]): boolean {
+function isTotalRow(cells: string[]): boolean {
   const first = cells.find((c) => c.trim())?.trim() ?? "";
   // (\b doesn't work after Hindi letters, so the word end is spelled out.)
   return /^(grand\s*|sub\s*)?total\b|^(कुल|योग|ਕੁੱਲ)(?=$|[\s:.-])/i.test(first);

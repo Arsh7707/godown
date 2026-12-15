@@ -19,10 +19,10 @@ import {
   type Transcriber,
 } from "./types";
 
-export const IMAGE_MIMES: readonly ImageMime[] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const IMAGE_MIMES: readonly ImageMime[] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 /** Claude's limit is 10 MB base64, about 7.5 MB raw. Phones compress to well under this before upload. */
-export const MAX_IMAGE_BYTES = 7_000_000;
-export const MAX_AUDIO_BYTES = 10_000_000;
+const MAX_IMAGE_BYTES = 7_000_000;
+const MAX_AUDIO_BYTES = 10_000_000;
 const DEFAULT_TIMEOUT_MS = 45_000;
 
 export interface PipelineDeps {

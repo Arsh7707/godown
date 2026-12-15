@@ -47,7 +47,7 @@ export function audioSeconds(blob: Blob): Promise<number> {
 /** Sarvam reads 30 seconds at a time; longer notes go up as WAV, which the server cuts at pauses. */
 const SPLIT_OVER_SECONDS = 28;
 /** As WAV this is about 4.3 MB, just under what the server accepts in one upload. */
-export const MAX_VOICE_SECONDS = 135;
+const MAX_VOICE_SECONDS = 135;
 
 export class VoiceTooLong extends Error {}
 

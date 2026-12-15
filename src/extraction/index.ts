@@ -1,7 +1,6 @@
 export { runExtraction, type PipelineDeps, type PipelineInput } from "./pipeline";
 export { loadCatalog } from "./catalog";
-export { ClaudeExtractor, ClaudeModel } from "./claude";
-export { RoutingExtractor, type Route } from "./routing";
+export { type Route } from "./routing";
 export { SarvamTranscriber } from "./sarvam";
 export type * from "./types";
 

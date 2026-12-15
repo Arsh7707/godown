@@ -13,7 +13,7 @@ import { squash } from "./columns";
 const DIGITS: Record<string, string> = {};
 // Devanagari ०-९, Gurmukhi ੦-੯, Gujarati ૦-૯, Arabic-Indic and full-width digits.
 for (const base of [0x0966, 0x0a66, 0x0ae6, 0x0660, 0x06f0, 0xff10]) for (let i = 0; i < 10; i++) DIGITS[String.fromCharCode(base + i)] = String(i);
-export const asciiDigits = (s: string) => s.replace(/[०-९੦-੯૦-૯٠-٩۰-۹０-９]/g, (d) => DIGITS[d] ?? d);
+const asciiDigits = (s: string) => s.replace(/[०-९੦-੯૦-૯٠-٩۰-۹０-９]/g, (d) => DIGITS[d] ?? d);
 
 export type QtyResult =
   | { ok: true; centi: number; unit?: string }

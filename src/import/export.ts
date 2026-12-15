@@ -13,8 +13,8 @@ import { maskAadhaar } from "@/lib/india";
 import { stockOf, type Ctx } from "@/ledger/service";
 import { stockOverview } from "@/stock/service";
 
-export const CLIENT_HEADINGS = ["Name", "Phone", "City", "State", "GSTIN", "Aadhaar", "Other names"] as const;
-export const ITEM_HEADINGS = ["Item", "Colour", "Unit", "Stock", "Free", "Low stock level", "Other names"] as const;
+const CLIENT_HEADINGS = ["Name", "Phone", "City", "State", "GSTIN", "Aadhaar", "Other names"] as const;
+const ITEM_HEADINGS = ["Item", "Colour", "Unit", "Stock", "Free", "Low stock level", "Other names"] as const;
 
 export async function exportClients(db: Db, ctx: Ctx): Promise<string[][]> {
   if (ctx.role !== "owner") throw new LedgerError("FORBIDDEN", "Only owners can export");

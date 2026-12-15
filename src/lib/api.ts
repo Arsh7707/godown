@@ -25,7 +25,7 @@ function pgCode(e: unknown): string | undefined {
 }
 
 /** Header the app sends with the firm its screen was opened in (see client/api.ts). */
-export const FIRM_HEADER = "x-godown-firm";
+const FIRM_HEADER = "x-godown-firm";
 
 /**
  * Runs an API handler for a logged-in user; ledger rule violations become 4xx with their code.

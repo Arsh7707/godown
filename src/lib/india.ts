@@ -114,7 +114,6 @@ export function isValidAadhaar(raw: string): boolean {
 
 /** XXXX XXXX 1234 */
 export const maskAadhaar = (a: string) => `XXXX XXXX ${cleanAadhaar(a).slice(-4)}`;
-export const formatAadhaar = (a: string) => cleanAadhaar(a).replace(/(\d{4})(?=\d)/g, "$1 ");
 
 export type TaxIdType = "gstin" | "aadhaar";
 

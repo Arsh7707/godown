@@ -10,7 +10,7 @@ import { ExtractionError, type Extractor, type ExtractorRequest } from "./types"
 export type Route = "simple" | "complex" | "escalated";
 
 /** The simple model's answer is not trustworthy enough to show as-is. */
-export function needsEscalation(out: ModelOutput): boolean {
+function needsEscalation(out: ModelOutput): boolean {
   if (!out.is_relevant) return false;
   return (
     out.unreadable.length > 0 ||

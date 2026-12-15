@@ -43,7 +43,7 @@ export interface CurrentOrder {
   lines: { orderLineId: string; itemId: string; itemName: string; unit: string; unitCode?: string | null; ordered: number; sent: number }[];
 }
 
-export function changeSystemPrompt(catalog: Catalog): string {
+function changeSystemPrompt(catalog: Catalog): string {
   const items = catalog.items.map((i) => `- ${i.name} [${i.unit}]${i.aliases.length ? ` (also: ${i.aliases.join(", ")})` : ""}`).join("\n") || "- (none)";
   return `You update an existing ORDER for a small Indian wholesale/trading business from an instruction given by voice note or message, in Hindi, Punjabi, English or a mix, in any script.
 
@@ -65,7 +65,7 @@ Company items:
 ${items}`;
 }
 
-export function changeUserText(order: CurrentOrder, instruction: string, today: string, fromVoice: boolean): string {
+function changeUserText(order: CurrentOrder, instruction: string, today: string, fromVoice: boolean): string {
   const lines = order.lines.map((l) => `- ${l.itemName}: ordered ${formatQty(l.ordered)} ${l.unit}, already sent ${formatQty(l.sent)}`).join("\n");
   return `Today is ${today} (Asia/Kolkata).
 

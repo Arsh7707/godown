@@ -21,7 +21,7 @@ import { isState } from "@/lib/india";
 import { lockCompany } from "@/ledger/service";
 import type { SessionUser } from "@/auth/login";
 
-export const MAX_FIRMS = 20;
+const MAX_FIRMS = 20;
 const MAX_NAME = 80;
 
 export interface Firm {

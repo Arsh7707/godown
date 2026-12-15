@@ -26,7 +26,7 @@ const LOOK: Record<OrderStatus, { icon: IconName; cls: string; text: string }> =
 
 export const statusText = (s: OrderStatus) => LOOK[s].text;
 
-export function statusLabel(t: Messages, s: OrderStatus) {
+function statusLabel(t: Messages, s: OrderStatus) {
   return t.ui.status[s];
 }
 

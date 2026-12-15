@@ -13,7 +13,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { currentFirm, NetworkError, postJson, upload } from "./api";
 
 /** Name of the firm this screen belongs to (set by the root layout). */
-export function currentFirmName(): string | null {
+function currentFirmName(): string | null {
   if (typeof document === "undefined") return null;
   return document.querySelector('meta[name="godown-firm-name"]')?.getAttribute("content") || null;
 }
@@ -123,7 +123,7 @@ const EMPTY: OutboxItem[] = [];
 
 let running = false;
 /** Sends everything queued, oldest first. Stops at the first network failure; retried later. */
-export async function sync(): Promise<void> {
+async function sync(): Promise<void> {
   if (running || typeof indexedDB === "undefined") return;
   running = true;
   try {

@@ -17,7 +17,7 @@ import { createDispatch, createOrder, type Ctx, type InputMethod } from "@/ledge
 import { createItem, createParty, createProduct } from "@/masters/service";
 import { recordStock } from "@/stock/service";
 
-export const DEMO_FIRM_NAME = "Shree Ganesh Textiles";
+const DEMO_FIRM_NAME = "Shree Ganesh Textiles";
 
 export interface DemoFirmOptions {
   ownerPhone: string;

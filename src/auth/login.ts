@@ -8,9 +8,9 @@ import { normalizePhone } from "@/lib/phone";
 import { hmac, hmacEquals, newOtpCode, newToken } from "./crypto";
 import { OtpSendError, type OtpProvider } from "./otp-provider";
 
-export const OTP_TTL_MS = 10 * 60_000;
+const OTP_TTL_MS = 10 * 60_000;
 export const MAX_SENDS_PER_HOUR = 5;
-export const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 5;
 export const SESSION_TTL_MS = 90 * 24 * 3600_000; // phones stay logged in
 
 export type LoginError =

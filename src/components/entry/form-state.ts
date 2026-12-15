@@ -50,7 +50,7 @@ export interface EntrySource {
 }
 
 let k = 0;
-export const lineKey = () => `l${++k}`;
+const lineKey = () => `l${++k}`;
 
 export const emptyLine = (): FormLine => ({ key: lineKey(), itemId: null, mention: null, candidates: [], quantity: "", unitSaid: null });
 

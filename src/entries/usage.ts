@@ -12,7 +12,7 @@ const PRICES: Record<string, [number, number]> = {
 };
 const SARVAM_USD_PER_HOUR = Number(process.env.SARVAM_USD_PER_HOUR ?? 0.35);
 
-export function claudeCostMicroUsd(u: Anthropic.Usage, model: string): number {
+function claudeCostMicroUsd(u: Anthropic.Usage, model: string): number {
   const [i, o] = PRICES[model] ?? [4, 20];
   return Math.round(
     u.input_tokens * i + (u.cache_creation_input_tokens ?? 0) * i * 1.25 + (u.cache_read_input_tokens ?? 0) * i * 0.1 + u.output_tokens * o,

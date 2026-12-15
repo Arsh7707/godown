@@ -16,7 +16,7 @@ const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p
 const signed = (c: number) => (c < 0 ? `−${formatQty(-c)}` : formatQty(c));
 
 /** Below zero or low: a badge with an icon and words, never colour alone. */
-export function StockFlag({ t, r }: { t: Messages; r: { inStock: number; low: boolean } }) {
+function StockFlag({ t, r }: { t: Messages; r: { inStock: number; low: boolean } }) {
   if (r.inStock < 0)
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-status-overdue-bg px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap text-status-overdue">

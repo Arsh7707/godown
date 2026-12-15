@@ -21,8 +21,8 @@ import { loadState } from "@/ledger/state";
 import { stockOf, type Ctx } from "@/ledger/service";
 import { loadPoolState, stockOverview } from "@/stock/service";
 
-export const MAX_RANGE_DAYS = 3 * 366;
-export const DEFAULT_SLOW_DAYS = 30;
+const MAX_RANGE_DAYS = 3 * 366;
+const DEFAULT_SLOW_DAYS = 30;
 
 /** Quantity per unit, e.g. { pcs: 1200, dabba: 300 } (centi). */
 export type ByUnit = Record<string, number>;

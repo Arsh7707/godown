@@ -65,7 +65,7 @@ export async function ownerIds(db: Db, companyId: string, except?: string): Prom
 }
 
 /** Link that opens `url` inside firm `companyId`, switching to it first if needed. */
-export const firmUrl = (companyId: string, url: string) => `/firm/switch?to=${companyId}&next=${encodeURIComponent(url)}`;
+const firmUrl = (companyId: string, url: string) => `/firm/switch?to=${companyId}&next=${encodeURIComponent(url)}`;
 
 /**
  * Sends a message (built per user, so each gets their own language) to every

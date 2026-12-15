@@ -9,14 +9,14 @@ import { orderStatus, StatusBadge, type OrderStatus } from "./ui/status";
 type Line = { itemName: string; unit: string; ordered: number; sent: number; balance: number; cancelled?: number };
 
 /** What is left, added up per unit (20 pcs and 2 dabba are never added together). */
-export function leftByUnit(lines: Line[]): { n: number; unit: string }[] {
+function leftByUnit(lines: Line[]): { n: number; unit: string }[] {
   const m = new Map<string, number>();
   for (const l of lines) if (l.balance > 0) m.set(l.unit, (m.get(l.unit) ?? 0) + l.balance);
   return [...m].map(([unit, n]) => ({ n, unit }));
 }
 
 /** Share of the order already sent, 0..1 (each line counts equally, so units never mix). */
-export function sentShare(lines: Line[]): number {
+function sentShare(lines: Line[]): number {
   const live = lines.filter((l) => l.ordered - (l.cancelled ?? 0) > 0);
   if (!live.length) return 1;
   return live.reduce((s, l) => s + Math.min(1, l.sent / (l.ordered - (l.cancelled ?? 0))), 0) / live.length;

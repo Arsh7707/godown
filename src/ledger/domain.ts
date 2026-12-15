@@ -155,7 +155,7 @@ export function daysOld(l: Pick<LineState, "orderDate">, today: string): number 
   return daysBetween(l.orderDate, today);
 }
 
-export const OVERDUE_AFTER_DAYS = 4;
+const OVERDUE_AFTER_DAYS = 4;
 
 /**
  * Overdue: balance remains and either the promised date has passed, or there
