@@ -131,9 +131,19 @@ let running = false;
 let failures = 0;
 let holdUntil = 0;
 
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Wait longer after each failed round, and try again by itself when the wait
+ * is over: the 30 s background tick alone would stretch a 2 s backoff to 30 s.
+ */
 function holdOff() {
   failures++;
-  holdUntil = Date.now() + backoffMs(failures);
+  const wait = backoffMs(failures);
+  holdUntil = Date.now() + wait;
+  if (typeof window === "undefined") return;
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => void sync(), wait + 50);
 }
 
 /** A server-side failure: try again later, or after too many tries show the entry as needing attention. */
