@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { LoadError } from "@/components/ui/feedback";
 import { messages, type Lang, type Messages } from "@/i18n/messages";
 import type { ByUnit, Report } from "@/reports/service";
 import { getJson, NetworkError } from "@/client/api";
@@ -100,6 +101,8 @@ export function ReportsView({ lang, today, firm }: { lang: Lang; today: string; 
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** Goes up on "Try again", to load the same dates once more. */
+  const [attempt, setAttempt] = useState(0);
   const seq = useRef(0);
   const { from, to } = preset === "custom" ? custom : range(preset, today);
 
@@ -124,7 +127,7 @@ export function ReportsView({ lang, today, firm }: { lang: Lang; today: string; 
       }
     }, 250);
     return () => clearTimeout(id);
-  }, [from, to, slowDays, t]);
+  }, [from, to, slowDays, t, attempt]);
 
   const chip = (on: boolean) => `min-h-12 shrink-0 rounded-full px-4 text-base font-semibold whitespace-nowrap ${on ? "bg-brand text-ink-inverse" : "bg-surface text-ink-muted shadow-card"}`;
   const tabBtn = (k: Tab, label: string) => (
@@ -166,7 +169,7 @@ export function ReportsView({ lang, today, firm }: { lang: Lang; today: string; 
         {tabBtn("slow", t.r.tabs.slow)}
       </div>
 
-      {err && <p className="rounded-control bg-danger-soft p-3 text-danger">{err}</p>}
+      {err && <LoadError t={t} text={err} onRetry={() => setAttempt((n) => n + 1)} />}
       {busy && !r && <p className="py-12 text-center text-ink-subtle">…</p>}
 
       {r && (

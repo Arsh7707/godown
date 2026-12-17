@@ -7,7 +7,7 @@ import type { PendingItem, PendingParty } from "@/ledger/queries";
 import { formatQty } from "@/lib/qty";
 import { Page, Qty } from "@/components/ui/screen";
 import { SearchInput, Segmented } from "@/components/ui/field";
-import { EmptyState } from "@/components/ui/feedback";
+import { EmptyState, NoMatch } from "@/components/ui/feedback";
 import { ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 import { StatusBadge } from "@/components/ui/status";
@@ -15,13 +15,29 @@ import { StatusBadge } from "@/components/ui/status";
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
 /** "Which pieces are still left?": by party (tap → its orders) or by item (tap → orders with it). */
-export function PendingView({ lang, parties, items, canDispatch }: { lang: Lang; parties: PendingParty[]; items: PendingItem[]; canDispatch: boolean }) {
+export function PendingView({ lang, parties, items, canEnter }: { lang: Lang; parties: PendingParty[]; items: PendingItem[]; canEnter: boolean }) {
   const t = messages(lang);
   const [tab, setTab] = useState<"party" | "item">("party");
   const [q, setQ] = useState("");
   const shownParties = useMemo(() => parties.filter((p) => norm([p.partyName, ...p.items.map((i) => i.itemName)].join(" ")).includes(norm(q))), [parties, q]);
   const shownItems = useMemo(() => items.filter((i) => norm(i.itemName).includes(norm(q))), [items, q]);
   const age = (d: number | null) => (d === null ? "" : d === 0 ? t.p.today : `${d} ${t.p.days}`);
+  const empty = q ? (
+    <NoMatch t={t} onClear={() => setQ("")} />
+  ) : (
+    <EmptyState
+      icon="checkCircle"
+      title={t.p.nothingPending}
+      hint={t.ui.home.allClear}
+      action={
+        canEnter && (
+          <ButtonLink href="/order/new" variant="primary" size="lg" block icon="plus">
+            {t.newOrder}
+          </ButtonLink>
+        )
+      }
+    />
+  );
 
   return (
     <Page>
@@ -64,7 +80,7 @@ export function PendingView({ lang, parties, items, canDispatch }: { lang: Lang;
                   </ul>
                   {p.overdueLines > 0 && <p className="text-sm text-ink-subtle">{age(p.oldestDays)}</p>}
                 </Link>
-                {canDispatch && (
+                {canEnter && (
                   <div className="border-t border-line p-3">
                     <ButtonLink href={`/dispatch/new?party=${p.partyId}`} variant="go" size="md" block icon="truck">
                       {t.dispatch}
@@ -75,7 +91,7 @@ export function PendingView({ lang, parties, items, canDispatch }: { lang: Lang;
             ))}
           </ul>
         ) : (
-          <EmptyState icon="checkCircle" title={t.p.nothingPending} hint={q ? undefined : t.ui.home.allClear} />
+          empty
         ))}
 
       {tab === "item" &&
@@ -107,7 +123,7 @@ export function PendingView({ lang, parties, items, canDispatch }: { lang: Lang;
             ))}
           </ul>
         ) : (
-          <EmptyState icon="checkCircle" title={t.p.nothingPending} />
+          empty
         ))}
     </Page>
   );

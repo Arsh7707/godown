@@ -54,7 +54,17 @@ export default async function PartyPendingPage({ params }: PageProps<"/pending/p
             ))}
           </ul>
         ) : (
-          <EmptyState icon="checkCircle" title={t.p.nothingPending} />
+          <EmptyState
+            icon="checkCircle"
+            title={t.p.nothingPending}
+            action={
+              user.role !== "viewer" && (
+                <ButtonLink href="/order/new" variant="primary" size="lg" block icon="plus">
+                  {t.newOrder}
+                </ButtonLink>
+              )
+            }
+          />
         )}
         {data.closed.length > 0 && (
           <>

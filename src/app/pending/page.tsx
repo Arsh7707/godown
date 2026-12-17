@@ -12,7 +12,7 @@ export default async function PendingPage() {
   return (
     <>
       <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.p.title} />
-      <PendingView lang={user.language} parties={data.parties} items={data.items} canDispatch={user.role !== "viewer"} />
+      <PendingView lang={user.language} parties={data.parties} items={data.items} canEnter={user.role !== "viewer"} />
     </>
   );
 }

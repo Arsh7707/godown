@@ -6,11 +6,13 @@ import Link from "next/link";
 import { messages, type Lang } from "@/i18n/messages";
 import type { DispatchSummary } from "@/ledger/queries";
 import { formatQty } from "@/lib/qty";
+import { ButtonLink } from "@/components/ui/button";
+import { EmptyState, NoMatch } from "@/components/ui/feedback";
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 const fmtDate = (d: string) => formatDay(d, { weekday: true, year: true });
 
-export function DispatchedView({ lang, list, showingCancelled }: { lang: Lang; list: DispatchSummary[]; showingCancelled: boolean }) {
+export function DispatchedView({ lang, list, showingCancelled, canEnter }: { lang: Lang; list: DispatchSummary[]; showingCancelled: boolean; canEnter: boolean }) {
   const t = messages(lang);
   const [q, setQ] = useState("");
   const shown = useMemo(() => {
@@ -33,7 +35,22 @@ export function DispatchedView({ lang, list, showingCancelled }: { lang: Lang; l
         {showingCancelled ? "✓ " : ""}
         {t.d.showCancelled}
       </Link>
-      {groups.length === 0 && <p className="py-16 text-center text-ink-subtle">{t.d.none}</p>}
+      {groups.length === 0 &&
+        (q ? (
+          <NoMatch t={t} onClear={() => setQ("")} />
+        ) : (
+          <EmptyState
+            icon="truck"
+            title={t.d.none}
+            action={
+              canEnter && (
+                <ButtonLink href="/dispatch/new" variant="go" size="lg" block icon="truck">
+                  {t.newDispatch}
+                </ButtonLink>
+              )
+            }
+          />
+        ))}
       {groups.map(([date, ds]) => (
         <section key={date} className="space-y-2">
           <h2 className="text-sm font-semibold text-ink-subtle">{fmtDate(date)}</h2>

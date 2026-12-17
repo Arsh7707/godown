@@ -7,6 +7,7 @@ import { messages, type Lang } from "@/i18n/messages";
 import { mfield, useManage } from "@/components/manage-ui";
 import { Icon } from "@/components/ui/icons";
 import { SearchInput } from "@/components/ui/field";
+import { NoMatch } from "@/components/ui/feedback";
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
@@ -39,6 +40,7 @@ export function ClientList({ lang, list }: { lang: Lang; list: { id: string; nam
       <label className="flex min-h-12 items-center justify-end gap-3 text-base text-ink-muted">
         <input type="checkbox" className="size-6 accent-brand" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> {t.m.showHidden}
       </label>
+      {q && !shown.length && <NoMatch t={t} onClear={() => setQ("")} />}
       {shown.map((p) => (
         <Link key={p.id} href={`/manage/clients/${p.id}`} className={`flex min-h-16 flex-col justify-center rounded-card bg-surface p-4 shadow-card active:bg-sunken ${p.active ? "" : "opacity-60"}`}>
           <p className="text-lg font-bold">

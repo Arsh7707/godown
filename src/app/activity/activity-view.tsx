@@ -3,6 +3,7 @@ import { formatDay, formatTimeIST } from "@/lib/dates";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { LoadError, NoMatch } from "@/components/ui/feedback";
 import { messages, type Lang } from "@/i18n/messages";
 import type { ActivityEntry, ActivityGroup } from "@/ledger/activity";
 import { getJson, NetworkError } from "@/client/api";
@@ -25,10 +26,13 @@ export function ActivityView({ lang, people, today }: { lang: Lang; people: { id
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const seq = useRef(0);
+  /** Where the last load started from, so "Try again" repeats exactly that. */
+  const asked = useRef<ActivityEntry | undefined>(undefined);
 
   const load = useCallback(
     async (after?: ActivityEntry) => {
       const my = ++seq.current;
+      asked.current = after;
       setBusy(true);
       setErr(null);
       const q = new URLSearchParams();
@@ -62,6 +66,13 @@ export function ActivityView({ lang, people, today }: { lang: Lang; people: { id
     return () => clearTimeout(id);
   }, [load]);
 
+  const filtered = !!(group || userId || from || to);
+  const clear = () => {
+    setGroup("");
+    setUserId("");
+    setFrom("");
+    setTo("");
+  };
   const field = (f: string) => t.a.fields[f] ?? f;
   const val = (v: string) => (v === "true" ? t.a.yes : v === "false" ? t.a.no : (t.m[`role${v[0]?.toUpperCase()}${v.slice(1)}` as keyof typeof t.m] as string | undefined) ?? v);
   const chip = (on: boolean) => `min-h-12 shrink-0 rounded-full px-4 text-base font-semibold whitespace-nowrap ${on ? "bg-brand text-ink-inverse" : "bg-surface text-ink-muted shadow-card"}`;
@@ -98,14 +109,9 @@ export function ActivityView({ lang, people, today }: { lang: Lang; people: { id
             <input type="date" value={to} min={from || undefined} max={today} onChange={(e) => setTo(e.target.value)} className="w-full rounded-control border border-line-strong bg-surface px-2 py-2 text-base text-ink" />
           </span>
         </label>
-        {(group || userId || from || to) && (
+        {filtered && (
           <button
-            onClick={() => {
-              setGroup("");
-              setUserId("");
-              setFrom("");
-              setTo("");
-            }}
+            onClick={clear}
             className="col-span-3 text-left text-sm text-ink-subtle underline"
           >
             {t.a.clear}
@@ -113,8 +119,8 @@ export function ActivityView({ lang, people, today }: { lang: Lang; people: { id
         )}
       </div>
 
-      {err && <p className="rounded-control bg-danger-soft p-3 text-danger">{err}</p>}
-      {!busy && !entries.length && !err && <p className="py-12 text-center text-ink-subtle">{t.a.nothing}</p>}
+      {err && <LoadError t={t} text={err} onRetry={() => void load(asked.current)} />}
+      {!busy && !entries.length && !err && (filtered ? <NoMatch t={t} onClear={clear} /> : <p className="py-12 text-center text-ink-subtle">{t.a.nothing}</p>)}
 
       {entries.map((e, idx) => {
         const day = istDay(e.at);

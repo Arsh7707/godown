@@ -9,7 +9,7 @@ export default async function InboxPage() {
   return (
     <>
       <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.inbox.title} />
-      <InboxView lang={user.language} />
+      <InboxView lang={user.language} canEnter={user.role !== "viewer"} />
     </>
   );
 }
