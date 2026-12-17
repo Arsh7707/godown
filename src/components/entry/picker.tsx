@@ -5,6 +5,7 @@ import { similarity, type Candidate } from "@/extraction/matcher";
 import type { Messages } from "@/i18n/messages";
 import { Icon } from "../ui/icons";
 import { inputClass } from "../ui/field";
+import { useBackToClose } from "@/client/use-back-to-close";
 
 interface Option {
   id: string;
@@ -15,7 +16,10 @@ interface Option {
 
 const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
-/** Full-screen chooser: suggestions first, then searchable full list, then "add new". */
+/**
+ * Full-screen chooser: suggestions first, then searchable full list, then "add new".
+ * It closes itself after a choice, and on the phone's Back; `onClose` then takes it off the screen.
+ */
 export function Picker({
   t,
   title,
@@ -37,6 +41,11 @@ export function Picker({
   askUnit?: boolean;
   onClose: () => void;
 }) {
+  const close = useBackToClose(onClose);
+  const pick = (id: string) => {
+    onPick(id);
+    close();
+  };
   const [q, setQ] = useState(initialQuery ?? "");
   const [unit, setUnit] = useState("pcs");
   const [busy, setBusy] = useState(false);
@@ -63,7 +72,7 @@ export function Picker({
     <div className="fixed inset-0 z-50 flex flex-col bg-surface [animation:sheet-up_.2s_cubic-bezier(.2,.8,.2,1)]" role="dialog" aria-modal="true" aria-label={title}>
       <div className="border-b border-line bg-canvas px-3 pt-[max(.5rem,env(safe-area-inset-top))] pb-3">
         <div className="flex min-h-12 items-center gap-2">
-          <button type="button" onClick={onClose} className="min-h-12 rounded-control px-3 font-semibold text-brand active:bg-brand-soft">
+          <button type="button" onClick={close} className="min-h-12 rounded-control px-3 font-semibold text-brand active:bg-brand-soft">
             {t.e.cancel}
           </button>
           <h2 className="min-w-0 flex-1 text-lg font-bold break-words">{title}</h2>
@@ -75,7 +84,7 @@ export function Picker({
           <>
             <p className="bg-status-pending-bg px-4 py-2 text-sm font-semibold text-status-pending">{t.e.suggested}</p>
             {suggested.map((c) => (
-              <button key={`s-${c.id}`} className={row} onClick={() => onPick(c.id)}>
+              <button key={`s-${c.id}`} className={row} onClick={() => pick(c.id)}>
                 <span>{c.name}</span>
                 <span className="text-sm text-ink-subtle">{Math.round(c.score * 100)}%</span>
               </button>
@@ -84,7 +93,7 @@ export function Picker({
           </>
         )}
         {list.map((o) => (
-          <button key={o.id} className={row} onClick={() => onPick(o.id)}>
+          <button key={o.id} className={row} onClick={() => pick(o.id)}>
             <span>{o.name}</span>
             {o.sub && <span className="text-sm text-ink-subtle">{o.sub}</span>}
           </button>
@@ -104,6 +113,7 @@ export function Picker({
                 setBusy(true);
                 try {
                   await onCreate(q.trim(), askUnit ? unit.trim() || "pcs" : undefined);
+                  close();
                 } finally {
                   setBusy(false);
                 }

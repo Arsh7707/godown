@@ -17,7 +17,7 @@ export class NetworkError extends Error {}
 export class RetryableError extends Error {}
 
 /** fetch that gives up after `ms`, so a stalled connection fails instead of hanging. */
-async function send(url: string, init: RequestInit, ms: number): Promise<Response> {
+export async function send(url: string, init: RequestInit, ms: number): Promise<Response> {
   const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined;
   try {
     return await fetch(url, { ...init, signal });
