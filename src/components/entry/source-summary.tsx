@@ -1,7 +1,7 @@
 import type { Messages } from "@/i18n/messages";
 
 /**
- * What the AI understood, in plain English, with the exact transcript or
+ * What the AI understood, in the user's language, with the exact transcript or
  * message one tap away. Without a summary (reading failed) the text is shown
  * open, since the user fills the form from it.
  */

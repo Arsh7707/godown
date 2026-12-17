@@ -8,12 +8,14 @@
  */
 import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
+import type { Lang } from "@/i18n/messages";
 import { isValidDate } from "@/lib/dates";
 import { storedUnit } from "@/lib/units";
 import { displayScript } from "@/lib/script";
 import { formatQty, toPositiveCenti } from "@/lib/qty";
 import { normalizeName } from "@/lib/normalize";
 import { matchMention, type Candidate } from "./matcher";
+import { readerLanguage } from "./prompt";
 import { NameMention } from "./schema";
 import { ExtractionError, type Catalog } from "./types";
 
@@ -32,7 +34,7 @@ export const ChangeOutput = z.object({
   promised_date: z.object({ action: z.enum(["keep", "set", "clear"]), iso: z.string().nullable() }),
   note: z.string().nullable().describe("Extra detail worth noting on the order, if any"),
   unreadable: z.array(z.string()),
-  summary: z.string().describe("One short line saying what changes, in the input's language and script"),
+  summary: z.string().describe("One short line saying what changes, in the reader's language"),
 });
 export type ChangeOutput = z.infer<typeof ChangeOutput>;
 
@@ -59,15 +61,17 @@ You get the current order (items, ordered and already-sent quantities) and the i
 - If it is not clear what change is wanted, set understood false.
 The voice note may start by addressing a staff member ("Satnam", "beta"); ignore that.
 
-summary: one short line (under 15 words) of what changes, in the language of the instruction: Hindi or Punjabi in Hindi (Devanagari) letters, Latin-letter Hinglish/Punjabi in Latin letters, English in English. Never use Gurmukhi script.
+summary: one short line (under 15 words) of what changes, in the reader's language, which is given with the instruction. Never use Gurmukhi script.
 
 Company items:
 ${items}`;
 }
 
-export function changeUserText(order: CurrentOrder, instruction: string, today: string, fromVoice: boolean): string {
+export function changeUserText(order: CurrentOrder, instruction: string, today: string, fromVoice: boolean, lang: Lang): string {
   const lines = order.lines.map((l) => `- ${l.itemName}: ordered ${formatQty(l.ordered)} ${l.unit}, already sent ${formatQty(l.sent)}`).join("\n");
   return `Today is ${today} (Asia/Kolkata).
+
+${readerLanguage(lang)}
 
 Current order for ${order.partyName}, dated ${order.orderDate}${order.promisedDate ? `, promised by ${order.promisedDate}` : ""}:
 ${lines}
@@ -199,12 +203,12 @@ const unsure = (o: ChangeOutput) => !o.understood || o.unreadable.length > 0 || 
 /** Cheap model first; the stronger one if the cheap one is unsure or fails. */
 export async function interpretChange(
   models: { simple: AskModel; complex: AskModel },
-  input: { order: CurrentOrder; catalog: Catalog; instruction: string; today: string; fromVoice: boolean },
+  input: { order: CurrentOrder; catalog: Catalog; instruction: string; today: string; fromVoice: boolean; lang: Lang },
   signal: AbortSignal,
 ): Promise<ChangeProposal> {
   if (!input.instruction.trim()) throw new ExtractionError("empty_input", "Nothing to read");
   const system = changeSystemPrompt(input.catalog);
-  const content: Anthropic.ContentBlockParam[] = [{ type: "text", text: changeUserText(input.order, input.instruction, input.today, input.fromVoice) }];
+  const content: Anthropic.ContentBlockParam[] = [{ type: "text", text: changeUserText(input.order, input.instruction, input.today, input.fromVoice, input.lang) }];
   let out: ChangeOutput | null = null;
   try {
     out = await models.simple(ChangeOutput, system, content, signal);

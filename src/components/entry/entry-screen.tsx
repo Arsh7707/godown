@@ -339,7 +339,7 @@ export function EntryScreen({
       inputMethod: capture.inputMethod,
       sourceAttachmentId: capture.attachmentId,
       sourceText: result.sourceText,
-      summaryEn: result.summaryEn,
+      summaryFull: result.summaryFull,
     };
   }
 
@@ -355,7 +355,7 @@ export function EntryScreen({
 
   const baseTitle = { order: t.e.newOrderTitle, dispatch: t.e.dispatchTitle, receipt: t.s.goodsIn, count: t.s.count }[kind];
   // Entering for a past day (from History): say which day in the title.
-  const title = day ? `${baseTitle} · ${formatDay(day)}` : baseTitle;
+  const title = day ? `${baseTitle} · ${formatDay(day, t.date)}` : baseTitle;
 
   if (step.s === "form") {
     return (
@@ -515,7 +515,7 @@ export function EntryScreen({
                   }}
                 />
               ))}
-              <SourceSummary t={t} summary={step.result.summaryEn} text={step.capture.inputMethod !== "text" ? step.result.sourceText : null} />
+              <SourceSummary t={t} summary={step.result.summaryFull} text={step.capture.inputMethod !== "text" ? step.result.sourceText : null} />
             </>
           )}
         </div>
@@ -784,7 +784,7 @@ function ReviewCard({
   }
 
   const blocking = entry.issues.filter((i) => i.blocking);
-  const fmtDate = (s: string) => formatDay(s, { year: true });
+  const fmtDate = (s: string) => formatDay(s, t.date, { year: true });
 
   return (
     <div className={`space-y-3 rounded-card border-2 bg-surface p-4 shadow-card ${entry.readyToConfirm ? "border-go/40" : "border-status-pending/40"}`}>

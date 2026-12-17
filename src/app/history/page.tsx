@@ -2,15 +2,13 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { ctxFor, requireUser } from "@/auth/session";
 import { dayEntries, type DayEntry } from "@/ledger/history";
-import { addDays, isValidDate, todayIST } from "@/lib/dates";
+import { addDays, formatDateTimeIST, formatDay, isValidDate, todayIST } from "@/lib/dates";
 import { messages, type Messages } from "@/i18n/messages";
 import { AppHeader } from "@/components/app-header";
 import { DayPicker } from "./day-picker";
 import { Icon } from "@/components/ui/icons";
 
 const ICON: Record<DayEntry["kind"], string> = { order: "📝", dispatch: "🚚", receipt: "📦", count: "🔢", adjustment: "±", reversal: "↩️" };
-const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-const fmtTime = (d: Date) => d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 function fixHref(e: DayEntry) {
   if (e.kind === "order") return `/orders/${e.id}/edit`;
@@ -37,12 +35,12 @@ export default async function HistoryPage({ searchParams }: PageProps<"/history"
       <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.h.title} />
       <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">
         <div className="flex items-center gap-2">
-          <Link href={`/history?date=${addDays(day, -1)}`} aria-label="previous day" className="rounded-control border-2 border-line-strong bg-surface px-4 py-3 text-lg font-bold">
+          <Link href={`/history?date=${addDays(day, -1)}`} aria-label={t.h.prevDay} className="rounded-control border-2 border-line-strong bg-surface px-4 py-3 text-lg font-bold">
             ◀
           </Link>
           <DayPicker day={day} today={today} label={t.h.day} />
           {day < today ? (
-            <Link href={`/history?date=${addDays(day, 1)}`} aria-label="next day" className="rounded-control border-2 border-line-strong bg-surface px-4 py-3 text-lg font-bold">
+            <Link href={`/history?date=${addDays(day, 1)}`} aria-label={t.h.nextDay} className="rounded-control border-2 border-line-strong bg-surface px-4 py-3 text-lg font-bold">
               ▶
             </Link>
           ) : (
@@ -50,7 +48,7 @@ export default async function HistoryPage({ searchParams }: PageProps<"/history"
           )}
         </div>
         <p className="text-center text-lg font-semibold">
-          {fmtDay(day)} {day === today && <span className="text-ink-subtle">· {t.h.today}</span>}
+          {formatDay(day, t.date, { weekday: true, year: true })} {day === today && <span className="text-ink-subtle">· {t.h.today}</span>}
         </p>
 
         {user.role !== "viewer" && (
@@ -95,7 +93,7 @@ function EntryCard({ t, e }: { t: Messages; e: DayEntry }) {
         </div>
         <p className={`text-ink-muted ${e.cancelled ? "line-through" : ""}`}>{e.lines.join(", ") || "—"}</p>
         <p className="text-sm text-ink-subtle">
-          {[t.h.by, e.by].filter(Boolean).join(" ")} · {fmtTime(e.enteredAt)}
+          {[t.h.by, e.by].filter(Boolean).join(" ")} · {formatDateTimeIST(e.enteredAt, t.date)}
         </p>
       </Link>
       {e.canChange && (

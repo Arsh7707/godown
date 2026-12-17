@@ -4,7 +4,7 @@ import { formatDay, formatTimeIST } from "@/lib/dates";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LoadError, NoMatch } from "@/components/ui/feedback";
-import { messages, type Lang } from "@/i18n/messages";
+import { messages, type Lang, type Messages } from "@/i18n/messages";
 import type { ActivityEntry, ActivityGroup } from "@/ledger/activity";
 import { getJson, NetworkError } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
@@ -12,8 +12,8 @@ import { errorText } from "@/components/entry/entry-form";
 const GROUPS: ActivityGroup[] = ["orders", "dispatches", "stock", "clients", "items", "settings", "imports"];
 const ICON: Record<string, string> = { order: "📝", dispatch: "🚚", stock: "📦", party: "👥", item: "🏷️", product: "🏷️", user: "🧑", company: "🏢", firm: "🏭", import: "📊" };
 const istDay = (d: Date) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const istTime = (d: Date) => formatTimeIST(d);
-const dayTitle = (d: string) => formatDay(d, { weekday: true, year: true });
+
+const dayTitle = (t: Messages, d: string) => formatDay(d, t.date, { weekday: true, year: true });
 
 export function ActivityView({ lang, people, today }: { lang: Lang; people: { id: string; name: string; active: boolean }[]; today: string }) {
   const t = messages(lang);
@@ -134,11 +134,11 @@ export function ActivityView({ lang, people, today }: { lang: Lang; people: { id
                 <b>{t.a.act[e.action] ?? e.action}</b>
                 {e.subject && <> · {e.subject}</>}
               </p>
-              <span className="shrink-0 text-xs text-ink-subtle">{istTime(e.at)}</span>
+              <span className="shrink-0 text-xs text-ink-subtle">{formatTimeIST(e.at, t.date)}</span>
             </div>
             <p className="text-sm text-ink-subtle">
               {e.by}
-              {e.forDate && e.forDate !== day && ` · ${t.a.forDate} ${dayTitle(e.forDate)}`}
+              {e.forDate && e.forDate !== day && ` · ${t.a.forDate} ${dayTitle(t, e.forDate)}`}
             </p>
             {e.lines.length > 0 && <p className="text-sm">{e.lines.map(val).join(" · ")}</p>}
             {e.counts && (
@@ -160,7 +160,7 @@ export function ActivityView({ lang, people, today }: { lang: Lang; people: { id
         );
         return (
           <div key={e.id} className="space-y-2">
-            {head && <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-ink-subtle">{day === today ? t.p.today : dayTitle(day)}</p>}
+            {head && <p className="pt-2 text-xs font-semibold uppercase tracking-wide text-ink-subtle">{day === today ? t.p.today : dayTitle(t, day)}</p>}
             {e.href ? (
               <Link href={e.href} className="block active:opacity-80">
                 {body}

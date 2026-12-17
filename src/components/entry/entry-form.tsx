@@ -312,7 +312,7 @@ export function EntryForm({
         <button type="button" onClick={() => setDetails((v) => !v)} aria-expanded={details} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left">
           <Icon name="calendar" size={22} className="text-ink-subtle" />
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold">{f.date === today ? t.ui.today : f.date ? formatDay(f.date, { year: true }) : dateLabel}</span>
+            <span className="block font-semibold">{f.date === today ? t.ui.today : f.date ? formatDay(f.date, t.date, { year: true }) : dateLabel}</span>
             {!details && <span className="block text-sm text-ink-subtle">{kind === "dispatch" ? t.ui.moreDispatchDetails : isStock(kind) ? dateLabel : t.ui.moreDetails}</span>}
           </span>
           <Icon name="down" size={20} className={`text-ink-subtle transition-transform ${details ? "rotate-180" : ""}`} />
@@ -353,7 +353,7 @@ export function EntryForm({
         </Field>
       )}
 
-      <SourceSummary t={t} summary={source.summaryEn} text={source.sourceText} />
+      <SourceSummary t={t} summary={source.summaryFull} text={source.sourceText} />
 
       {error && (
         <Notice tone="error" role="alert">
@@ -499,7 +499,7 @@ export function Allocation({ t, plan, itemById }: { t: Messages; plan: DispatchP
               <div key={a.orderLineId} className="flex items-center gap-3 rounded-control bg-sunken px-3 py-2">
                 <span className="min-w-0 flex-1 text-sm">
                   <span className="block text-ink-subtle">
-                    {t.p.order} · {formatDay(a.orderDate)}
+                    {t.p.order} · {formatDay(a.orderDate, t.date)}
                   </span>
                   <span className="block font-semibold">
                     <Icon name="arrowRight" size={16} className="inline align-[-2px]" /> <Qty n={formatQty(a.quantity)} unit={u} />

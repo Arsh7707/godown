@@ -72,7 +72,7 @@ export class ClaudeExtractor implements Extractor {
     }
     content.push({
       type: "text",
-      text: userText({ text: req.text, hasImage: !!req.image, today: req.today, weekday: req.weekday, fromVoice: req.fromVoice }),
+      text: userText({ text: req.text, hasImage: !!req.image, today: req.today, weekday: req.weekday, fromVoice: req.fromVoice, lang: req.lang }),
     });
     return this.m.json(ModelOutput, systemPrompt(req.kind, req.catalog), content, signal);
   }

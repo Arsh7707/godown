@@ -46,7 +46,7 @@ export interface EntrySource {
   sourceAttachmentId: string | null;
   sourceText: string | null;
   /** Plain-English summary from reading, shown in place of the raw transcript. */
-  summaryEn?: string | null;
+  summaryFull?: string | null;
 }
 
 let k = 0;

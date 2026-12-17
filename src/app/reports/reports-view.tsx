@@ -20,7 +20,6 @@ const units = (q: ByUnit) =>
     .sort((a, b) => b[1] - a[1])
     .map(([u, v]) => `${formatQty(v)} ${u}`)
     .join(" · ") || "0";
-const fmtDate = (d: string) => formatDay(d, { year: true });
 
 function range(p: Preset, today: string): { from: string; to: string } {
   const [y, m] = today.split("-").map(Number);
@@ -94,6 +93,7 @@ async function exportReport(t: Messages, r: Report, firm: string) {
 
 export function ReportsView({ lang, today, firm }: { lang: Lang; today: string; firm: string }) {
   const t = messages(lang);
+  const fmtDate = (d: string) => formatDay(d, t.date, { year: true });
   const [preset, setPreset] = useState<Preset>("month");
   const [custom, setCustom] = useState(() => range("month", today));
   const [slowDays, setSlowDays] = useState(30);

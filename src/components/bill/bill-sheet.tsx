@@ -1,6 +1,7 @@
 import { amountInWords, formatAmount, formatRupees, hsnSummary } from "@/billing/compute";
 import type { BillView, PartyOnBill } from "@/billing/service";
 import { formatDay } from "@/lib/dates";
+import { messages } from "@/i18n/messages";
 import { stateCode } from "@/lib/india";
 import { formatQty } from "@/lib/qty";
 import { FitWidth } from "./fit-width";
@@ -75,7 +76,7 @@ export function BillSheet({ bill }: { bill: BillView }) {
             </div>
             <div className="grid grid-cols-2 content-start">
               <Cell label="Invoice No." value={bill.number} />
-              <Cell label="Dated" value={formatDay(bill.billDate, { year: true })} last />
+              <Cell label="Dated" value={formatDay(bill.billDate, messages("en").date, { year: true })} last />
               <Cell label="Dispatch Doc No." value={bill.docket} />
               <Cell label="Mode/Terms of Payment" value={bill.paymentTerms} last />
               <Cell label="Dispatched through" value={bill.transport} />

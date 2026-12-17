@@ -6,6 +6,7 @@ import { ctxFor, requireUser } from "@/auth/session";
 import { dispatchDetail } from "@/ledger/queries";
 import { LedgerError } from "@/lib/errors";
 import { formatQty } from "@/lib/qty";
+import { formatDateTimeIST, formatDay } from "@/lib/dates";
 import { messages } from "@/i18n/messages";
 import { AppHeader } from "@/components/app-header";
 import { CancelButton } from "@/components/order-actions";
@@ -13,8 +14,6 @@ import { ButtonLink } from "@/components/ui/button";
 import { billForDispatch, canMakeBills } from "@/billing/service";
 import { formatRupees } from "@/billing/compute";
 
-const fmtDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const fmtTime = (d: Date) => d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 export default async function DispatchPage({ params }: PageProps<"/dispatches/[id]">) {
   const { id } = await params;
@@ -34,7 +33,7 @@ export default async function DispatchPage({ params }: PageProps<"/dispatches/[i
       <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">
         <div className="space-y-2 rounded-card bg-surface p-4 shadow-card">
           <div className="flex justify-between">
-            <span className="font-semibold">🚚 {fmtDate(d.dispatchDate)}</span>
+            <span className="font-semibold">🚚 {formatDay(d.dispatchDate, t.date, { year: true })}</span>
             {d.status === "cancelled" && <span className="font-semibold text-danger">{t.d.cancelled}</span>}
           </div>
           {d.lines.map((l, i) => (
@@ -72,7 +71,7 @@ export default async function DispatchPage({ params }: PageProps<"/dispatches/[i
             {d.goesTo.map((g, i) => (
               <Link key={i} href={`/orders/${g.orderId}`} className="flex justify-between rounded-control bg-surface p-3 shadow-card">
                 <span>
-                  {t.d.orderOf} {fmtDate(g.orderDate)}
+                  {t.d.orderOf} {formatDay(g.orderDate, t.date, { year: true })}
                 </span>
                 <span className="tabular-nums">
                   {lineOf(g.itemId, g.unitCode)?.itemName} {formatQty(g.quantity)} {lineOf(g.itemId, g.unitCode)?.unit}
@@ -100,7 +99,7 @@ export default async function DispatchPage({ params }: PageProps<"/dispatches/[i
         <ol className="space-y-1 text-sm text-ink-muted">
           {d.history.map((h) => (
             <li key={h.rev}>
-              {h.rev === 1 ? t.d.created : h.status === "cancelled" ? t.d.cancelled : t.d.corrected} · {h.by} · {fmtTime(h.at)}
+              {h.rev === 1 ? t.d.created : h.status === "cancelled" ? t.d.cancelled : t.d.corrected} · {h.by} · {formatDateTimeIST(h.at, t.date)}
               {h.reason && <span className="text-ink-subtle"> · “{h.reason}”</span>}
             </li>
           ))}
