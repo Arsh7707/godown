@@ -87,7 +87,7 @@ export default async function ItemStockPage({ params }: PageProps<"/stock/item/[
                   {e.reversed && <span className="text-sm font-normal text-ink-subtle"> · {t.s.undone}</span>}
                 </p>
                 <p className="text-sm text-ink-subtle">
-                  {formatDay(e.date)} · {e.by}
+                  {formatDay(e.date, t.date)} · {e.by}
                   {e.reason ? ` · “${e.reason}”` : ""}
                 </p>
                 {e.canReverse && e.batchId && <UndoStockButton t={t} batchId={e.batchId} />}

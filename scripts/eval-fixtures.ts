@@ -158,7 +158,7 @@ async function main() {
     lastCost = 0;
     route = null;
     models.length = 0;
-    const r = await runExtraction({ ...deps, now: now ? () => now : undefined }, { kind, catalog, ...input });
+    const r = await runExtraction({ ...deps, now: now ? () => now : undefined }, { kind, catalog, lang: "hi", ...input });
     const { failed, g } = grade(r, exp);
     if (failed) failures++;
     if (!r.ok && AUDIO[ext] && r.draft.sourceText) console.log(`       heard:   ${r.draft.sourceText}`);
@@ -174,7 +174,7 @@ async function main() {
     if (r.ok) {
       if (AUDIO[ext]) console.log(`       heard:   ${r.sourceText}`);
       console.log(`       summary: ${r.summary ?? "-"}`);
-      console.log(`       english: ${r.summaryEn ?? "-"}`);
+      console.log(`       full:    ${r.summaryFull ?? "-"}`);
       const fmt = (is: { code: string; detail?: string; line?: number }[]) =>
         is.map((i) => i.code + (i.line !== undefined ? `#${i.line + 1}` : "") + (i.detail ? `(${i.detail})` : "")).join(", ");
       if (r.issues.length) console.log(`       input issues: ${fmt(r.issues)}`);

@@ -124,8 +124,10 @@ export function jaroWinkler(a: string, b: string): number {
   return jaro + prefix * 0.1 * (1 - jaro);
 }
 
-const sound = memo((s: string) => phoneticKey(stripHonorifics(s)));
-const outline = memo((s: string) => skeletonKey(stripHonorifics(s)));
+/** How a name sounds, courtesy words dropped, one key per word. */
+export const sound = memo((s: string) => phoneticKey(stripHonorifics(s)));
+/** Only its consonants, one key per word. */
+export const outline = memo((s: string) => skeletonKey(stripHonorifics(s)));
 const squash = (s: string) => s.replace(/\s+/g, "");
 
 /** Similarity of one mention form to one catalog key. */

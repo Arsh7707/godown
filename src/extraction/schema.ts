@@ -34,7 +34,7 @@ export const Entry = z.object({
   transport: z.string().nullable(),
   lr_number: z.string().nullable(),
   notes: z.string().nullable().describe("Other useful details for staff: rate, destination, 'transport details later'. Short, in the input's language"),
-  summary: z.string().describe("One short line about this party's entry, in the input's language and script"),
+  summary: z.string().describe("One short line about this party's entry, in the reader's language"),
 });
 
 export const ModelOutput = z.object({
@@ -42,10 +42,10 @@ export const ModelOutput = z.object({
   language: z.enum(["hi", "hinglish", "en"]),
   entries: z.array(Entry).describe("One per party, in the order they appear"),
   unreadable: z.array(z.string()).describe("Only words or numbers that could not be read or heard clearly"),
-  summary: z.string().describe("One short line for the whole input, in its language and script"),
-  summary_en: z
+  summary: z.string().describe("One short line for the whole input, in the reader's language"),
+  summary_full: z
     .string()
-    .describe("One or two short plain-English sentences covering everything in the input: each party, items with quantities and units, dates, transport, and any instructions"),
+    .describe("One or two short plain sentences in the reader's language covering everything in the input: each party, items with quantities and units, dates, transport, and any instructions"),
 });
 
 export type Entry = z.infer<typeof Entry>;

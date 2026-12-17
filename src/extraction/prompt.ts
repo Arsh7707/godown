@@ -1,3 +1,4 @@
+import type { Lang } from "@/i18n/messages";
 import type { CatalogEntry } from "./matcher";
 import type { EntryKind } from "./schema";
 
@@ -35,15 +36,15 @@ Corrections: if a value is crossed out and rewritten, or corrected in speech ("4
 
 Totals are not items: a stated total of packages or pieces ("ih 10 nag jaane ne", "total 10 bore", "कुल 10 नग") goes in \`notes\`, never as a line.
 
-Quantities: numbers only. Convert number words (paanch = 5, dhai = 2.5, sawa do = 2.25). Do not convert between units; put the unit in \`unit\` as a short English word (pcs, meter, nag, dabba, bora, thaan, kg, ...). nag, dabba and bora are packing units, not pieces: keep them as said, also in summary_en and the original wording in \`quantity_as_written\`.
+Quantities: numbers only. Convert number words (paanch = 5, dhai = 2.5, sawa do = 2.25). Do not convert between units; put the unit in \`unit\` as a short English word (pcs, meter, nag, dabba, bora, thaan, kg, ...). nag, dabba and bora are packing units, not pieces: keep them as said, also in summary_full and the original wording in \`quantity_as_written\`.
 
 Dates: Indian dates are day/month/year. Today's date is given with the input. For the entry date (when the ${kind} happened), entries are never in the future, so "kal" / "कल" / "ਕੱਲ੍ਹ" means yesterday and "parso" / "परसों" / "ਪਰਸੋਂ" the day before. For a promised delivery date, "kal" means tomorrow and "5 din mein" means today + 5. Set promised_date only when a delivery deadline is actually stated ("15 tarikh tak", "parso tak de dena"); "send it now" or "goods to go" is not a promised date. If no date is stated, use null.
 
 ${kind === "stock" ? "taken_by, transport, lr_number and promised_date are always null for stock." : kind === "dispatch" ? "taken_by is the person who carried or collected the goods; transport is the transporter or courier; lr_number is the LR / bilty / docket number. Write these three in Latin letters (Ramesh, VRL, 778) so they match across entries. Use null for any not stated." : "taken_by, transport and lr_number are always null for orders."}
 
-language: "hi" for Hindi or Punjabi in Devanagari or Gurmukhi letters, "hinglish" for Hindi/Punjabi/English written in Latin letters, "en" for English. Each entry's summary: one short line (under 15 words) about that party's entry. The top-level summary: one short line about the whole input (or, if not relevant, what the message is about). Write every summary in the language of the input: Hindi or Punjabi (in any Indian script) gets a summary in Hindi (Devanagari) letters; Latin-letter Hinglish or Punjabi gets Latin letters; English gets English. Never write Gurmukhi (Punjabi script); write notes in Devanagari or Latin letters too. For a photo, follow the handwriting: Indian-script handwriting → Devanagari, English handwriting → English.
+language: "hi" for Hindi or Punjabi in Devanagari or Gurmukhi letters, "hinglish" for Hindi/Punjabi/English written in Latin letters, "en" for English. Each entry's summary: one short line (under 15 words) about that party's entry. The top-level summary: one short line about the whole input (or, if not relevant, what the message is about). Write every summary in the reader's language, which is given with the input, whatever language the input itself is in; keep names and codes as they are in the company's lists. Never write Gurmukhi (Punjabi script); write notes in Devanagari or Latin letters, following the input.
 
-summary_en: always in plain English, one or two short sentences covering everything in the input (each party, items with quantities and units as said, dates, transport, instructions), so someone who doesn't read Hindi can check it at a glance. Use the company's list names where they clearly match.
+summary_full: also in the reader's language, one or two short plain sentences covering everything in the input (each party, items with quantities and units as said, dates, transport, instructions), so the reader can check it at a glance. Use the company's list names where they clearly match.
 
 Set is_relevant to false (and entries to []) if the input contains no ${kind} at all.
 
@@ -54,8 +55,13 @@ Company items:
 ${list(catalog.items, true)}`;
 }
 
-export function userText(input: { text?: string | null; hasImage: boolean; today: string; weekday: string; fromVoice: boolean }): string {
-  const parts = [`Today is ${input.weekday}, ${input.today} (Asia/Kolkata).`];
+/** Said with each request, not in the system prompt, so that stays the same (and cached) for everyone in a company. */
+export function readerLanguage(lang: Lang): string {
+  return `The reader's language is ${lang === "en" ? "English" : "Hindi, in Devanagari letters"}. Write every summary in it.`;
+}
+
+export function userText(input: { text?: string | null; hasImage: boolean; today: string; weekday: string; fromVoice: boolean; lang: Lang }): string {
+  const parts = [`Today is ${input.weekday}, ${input.today} (Asia/Kolkata).`, readerLanguage(input.lang)];
   if (input.hasImage) parts.push("The photo above is the slip / challan.");
   if (input.text) parts.push(`${input.fromVoice ? "Voice note transcript" : "Typed message"}:\n${input.text}`);
   return parts.join("\n\n");

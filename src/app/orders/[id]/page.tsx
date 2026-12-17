@@ -45,13 +45,13 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-ink-subtle">{t.ui.orders.orderedOn}</dt>
             <dd className="text-right font-semibold">
-              {formatDay(o.orderDate, { year: true })}
+              {formatDay(o.orderDate, t.date, { year: true })}
               {status !== "fulfilled" && status !== "cancelled" && o.daysOld > 0 ? ` · ${o.daysOld} ${t.p.days}` : ""}
             </dd>
             {o.promisedDate && (
               <>
                 <dt className="text-ink-subtle">{t.p.promised}</dt>
-                <dd className={`text-right font-semibold ${o.overdue ? "text-status-overdue" : ""}`}>{formatDay(o.promisedDate, { year: true })}</dd>
+                <dd className={`text-right font-semibold ${o.overdue ? "text-status-overdue" : ""}`}>{formatDay(o.promisedDate, t.date, { year: true })}</dd>
               </>
             )}
           </dl>
@@ -122,7 +122,7 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
                   </p>
                   {e.kind === "dispatch" && (
                     <p className="text-sm text-ink-muted">
-                      {[formatDay(e.date!, { year: true }), e.takenBy, e.transport, e.lrNumber && `LR ${e.lrNumber}`].filter(Boolean).join(" · ")}
+                      {[formatDay(e.date!, t.date, { year: true }), e.takenBy, e.transport, e.lrNumber && `LR ${e.lrNumber}`].filter(Boolean).join(" · ")}
                     </p>
                   )}
                   {e.changes && e.changes.length > 0 && (
@@ -136,7 +136,7 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
                   )}
                   {e.text && <p className="text-sm text-ink-muted">“{e.text}”</p>}
                   <p className="text-xs text-ink-subtle">
-                    {t.p.by} {e.by} · {formatDateTimeIST(e.at)}
+                    {t.p.by} {e.by} · {formatDateTimeIST(e.at, t.date)}
                   </p>
                   {e.kind === "dispatch" && e.canChange && e.dispatchId && (
                     <div className="flex flex-wrap gap-2 pt-1">
@@ -171,7 +171,7 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
 
 /** One line of what a correction changed: "D-4012: 60 → 70 pcs". */
 function changeText(t: Messages, c: OrderChange): string {
-  const day = (d: string | null) => (d ? formatDay(d, { year: true }) : t.p.chNone);
+  const day = (d: string | null) => (d ? formatDay(d, t.date, { year: true }) : t.p.chNone);
   switch (c.kind) {
     case "qty":
       return `${c.itemName}: ${formatQty(c.before)} → ${formatQty(c.after)} ${c.unit}`;

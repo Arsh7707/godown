@@ -52,6 +52,7 @@ export async function POST(req: Request, { params }: RouteContext<"/api/orders/[
           instruction,
           today: todayIST(),
           fromVoice: !!b.audioAttachmentId,
+          lang: user.language,
         },
         signal,
       );

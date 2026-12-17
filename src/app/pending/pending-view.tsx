@@ -5,6 +5,7 @@ import Link from "next/link";
 import { messages, type Lang } from "@/i18n/messages";
 import type { PendingItem, PendingParty } from "@/ledger/queries";
 import { formatQty } from "@/lib/qty";
+import { searchList } from "@/lib/search";
 import { Page, Qty } from "@/components/ui/screen";
 import { SearchInput, Segmented } from "@/components/ui/field";
 import { EmptyState, NoMatch } from "@/components/ui/feedback";
@@ -12,15 +13,14 @@ import { ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 import { StatusBadge } from "@/components/ui/status";
 
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
 /** "Which pieces are still left?": by party (tap → its orders) or by item (tap → orders with it). */
 export function PendingView({ lang, parties, items, canEnter }: { lang: Lang; parties: PendingParty[]; items: PendingItem[]; canEnter: boolean }) {
   const t = messages(lang);
   const [tab, setTab] = useState<"party" | "item">("party");
   const [q, setQ] = useState("");
-  const shownParties = useMemo(() => parties.filter((p) => norm([p.partyName, ...p.items.map((i) => i.itemName)].join(" ")).includes(norm(q))), [parties, q]);
-  const shownItems = useMemo(() => items.filter((i) => norm(i.itemName).includes(norm(q))), [items, q]);
+  const shownParties = useMemo(() => searchList(parties, q, (p) => [p.partyName, ...p.items.map((i) => i.itemName)]), [parties, q]);
+  const shownItems = useMemo(() => searchList(items, q, (i) => [i.itemName]), [items, q]);
   const age = (d: number | null) => (d === null ? "" : d === 0 ? t.p.today : `${d} ${t.p.days}`);
   const empty = q ? (
     <NoMatch t={t} onClear={() => setQ("")} />

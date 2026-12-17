@@ -14,7 +14,7 @@ export function InboxView({ lang, canEnter }: { lang: Lang; canEnter: boolean })
   const t = messages(lang);
   useAutoSync();
   const items = useOutbox();
-  const when = (ms: number) => formatDateTimeIST(ms);
+  const when = (ms: number) => formatDateTimeIST(ms, t.date);
   const kindLabel = (k: OutboxItem["kind"]) => ({ order: t.inbox.orderLabel, dispatch: t.inbox.dispatchLabel, receipt: t.s.goodsIn, count: t.s.count })[k];
   const what = (i: OutboxItem) =>
     i.type === "save" ? i.label : { photo: `📷 ${t.inbox.capturePhoto}`, voice: `🎤 ${t.inbox.captureVoice}`, text: `⌨️ ${t.inbox.captureText}` }[i.inputMethod] + (i.text ? `: ${i.text.slice(0, 60)}` : "");

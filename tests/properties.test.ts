@@ -26,6 +26,7 @@ import { desc, eq } from "drizzle-orm";
 import * as s from "@/db/schema";
 import { LedgerError } from "@/lib/errors";
 import { centiToDecimal, toCenti } from "@/lib/qty";
+import { messages } from "@/i18n/messages";
 import { addDays, formatDateTimeIST, formatDay, formatTimeIST, todayIST } from "@/lib/dates";
 import { unitKey } from "@/lib/units";
 import { balance, unmatched } from "@/ledger/domain";
@@ -417,13 +418,15 @@ describe("quantities never drift", () => {
 });
 
 describe("dates read the same on the server and the phone", () => {
+  const en = messages("en").date;
+  const hi = messages("hi").date;
   const ist = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...o });
   const instant = fc.date({ min: new Date("2000-01-01"), max: new Date("2100-01-01"), noInvalidDate: true });
 
   it("time of day in India, for any moment", () => {
     fc.assert(
       fc.property(instant, (d) => {
-        expect(formatTimeIST(d)).toBe(ist(d, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ").toLowerCase());
+        expect(formatTimeIST(d, en)).toBe(ist(d, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ").toLowerCase());
       }),
     );
   });
@@ -434,16 +437,23 @@ describe("dates read the same on the server and the phone", () => {
         const [y, mo, da] = day.split("-").map(Number);
         const noon = new Date(Date.UTC(y, mo - 1, da, 6, 30)); // noon in India that day
         // Node writes "Sept" for en-IN where phones write "Sep"; ours is always "Sep".
-        expect(formatDay(day, { weekday: true, year: true })).toBe(`${ist(noon, { weekday: "short" })}, ${ist(noon, { day: "numeric", month: "short" }).replace("Sept", "Sep")} ${y}`);
-        expect(formatDateTimeIST(d)).toBe(`${formatDay(day)}, ${formatTimeIST(d)}`);
+        expect(formatDay(day, en, { weekday: true, year: true })).toBe(`${ist(noon, { weekday: "short" })}, ${ist(noon, { day: "numeric", month: "short" }).replace("Sept", "Sep")} ${y}`);
+        expect(formatDateTimeIST(d, en)).toBe(`${formatDay(day, en)}, ${formatTimeIST(d, en)}`);
       }),
     );
   });
   it("midnight and noon edges", () => {
-    expect(formatTimeIST(new Date("2026-10-20T18:30:00Z"))).toBe("12:00 am"); // midnight in India
-    expect(formatTimeIST(new Date("2026-10-20T06:30:00Z"))).toBe("12:00 pm");
-    expect(formatDateTimeIST(new Date("2026-10-20T18:29:00Z"))).toBe("20 Oct, 11:59 pm");
-    expect(formatDateTimeIST(new Date("2026-10-20T18:30:00Z"))).toBe("21 Oct, 12:00 am");
-    expect(formatDay("2028-02-29", { weekday: true, year: true })).toBe("Tue, 29 Feb 2028");
+    expect(formatTimeIST(new Date("2026-10-20T18:30:00Z"), en)).toBe("12:00 am"); // midnight in India
+    expect(formatTimeIST(new Date("2026-10-20T06:30:00Z"), en)).toBe("12:00 pm");
+    expect(formatDateTimeIST(new Date("2026-10-20T18:29:00Z"), en)).toBe("20 Oct, 11:59 pm");
+    expect(formatDateTimeIST(new Date("2026-10-20T18:30:00Z"), en)).toBe("21 Oct, 12:00 am");
+    expect(formatDay("2028-02-29", en, { weekday: true, year: true })).toBe("Tue, 29 Feb 2028");
+  });
+  it("in Hindi: months, weekdays and the part of the day", () => {
+    expect(formatDay("2028-02-29", hi, { weekday: true, year: true })).toBe("मंगल, 29 फ़र 2028");
+    const at = (h: number) => formatTimeIST(new Date(Date.UTC(2026, 9, 20, h, 5) - 330 * 60_000), hi);
+    expect([0, 3, 4, 11, 12, 15, 16, 19, 20, 23].map(at)).toEqual(["रात 12:05", "रात 3:05", "सुबह 4:05", "सुबह 11:05", "दोपहर 12:05", "दोपहर 3:05", "शाम 4:05", "शाम 7:05", "रात 8:05", "रात 11:05"]);
+    expect(formatDateTimeIST(new Date("2026-10-20T18:30:00Z"), hi)).toBe("21 अक्टू, रात 12:00");
+    for (const w of [en, hi]) expect([w.months.length, w.weekdays.length, w.times.at(-1)!.until]).toEqual([12, 7, 24]);
   });
 });

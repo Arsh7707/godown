@@ -6,6 +6,7 @@
  * timeout it still returns an empty draft carrying whatever was captured, so
  * the app can drop the user into the manual form.
  */
+import type { Lang } from "@/i18n/messages";
 import { todayIST, TZ } from "@/lib/dates";
 import { displayScript } from "@/lib/script";
 import { buildEntries, emptyDraft } from "./draft";
@@ -36,6 +37,8 @@ export interface PipelineDeps {
 export interface PipelineInput {
   kind: EntryKind;
   catalog: Catalog;
+  /** The language the user reads the app in; summaries are written in it. */
+  lang: Lang;
   text?: string | null;
   image?: { data: Buffer; mimeType: string };
   audio?: { data: Buffer; mimeType: string };
@@ -99,6 +102,7 @@ export async function runExtraction(deps: PipelineDeps, input: PipelineInput): P
           fromVoice: !!transcript,
           today,
           weekday: weekdayFmt.format(now),
+          lang: input.lang,
         },
         signal,
       ),
@@ -113,7 +117,7 @@ export async function runExtraction(deps: PipelineDeps, input: PipelineInput): P
       issues,
       language: out.language,
       summary: displayScript(out.summary.trim()) || null,
-      summaryEn: out.summary_en?.trim() || null,
+      summaryFull: displayScript(out.summary_full.trim()) || null,
       sourceText,
       durationMs: Date.now() - started,
     };

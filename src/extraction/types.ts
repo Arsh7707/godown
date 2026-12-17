@@ -1,3 +1,4 @@
+import type { Lang } from "@/i18n/messages";
 import type { CatalogEntry, MatchResult } from "./matcher";
 import type { EntryKind, ModelOutput } from "./schema";
 
@@ -16,6 +17,8 @@ export interface ExtractorRequest {
   fromVoice: boolean;
   today: string;
   weekday: string;
+  /** The language the user reads the app in; summaries are written in it. */
+  lang: Lang;
 }
 
 export interface Extractor {
@@ -117,8 +120,8 @@ export type ExtractionResult =
       language: Draft["language"];
       /** One line for the whole input, in the user's language. */
       summary: string | null;
-      /** Plain-English summary of the whole input, shown instead of the raw transcript. */
-      summaryEn: string | null;
+      /** Everything in the input, in the user's language, shown instead of the raw transcript. */
+      summaryFull: string | null;
       sourceText: string | null;
       durationMs: number;
     }
