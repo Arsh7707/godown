@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import type { Messages } from "@/i18n/messages";
+import { Button } from "./button";
 import { Icon, type IconName } from "./icons";
 
 /** Nothing to show yet: an icon, one line that says why, and maybe the next step. */
@@ -13,6 +15,35 @@ export function EmptyState({ icon, title, hint, action }: { icon: IconName; titl
       <p className="text-lg font-semibold">{title}</p>
       {hint && <p className="max-w-xs text-sm text-ink-subtle">{hint}</p>}
       {action && <div className="w-full pt-2">{action}</div>}
+    </div>
+  );
+}
+
+/** A search or filter that matches nothing: say so (the list itself isn't empty) and offer the way back. */
+export function NoMatch({ t, onClear }: { t: Messages; onClear: () => void }) {
+  return (
+    <EmptyState
+      icon="search"
+      title={t.a.nothing}
+      action={
+        <Button variant="secondary" size="lg" block icon="undo" onClick={onClear}>
+          {t.ui.orders.clear}
+        </Button>
+      }
+    />
+  );
+}
+
+/** A list that couldn't load: the reason, and a button to load it again. */
+export function LoadError({ t, text, onRetry }: { t: Messages; text: string; onRetry: () => void }) {
+  return (
+    <div className="space-y-3">
+      <Notice tone="error" role="alert">
+        {text}
+      </Notice>
+      <Button variant="secondary" size="lg" block icon="undo" onClick={onRetry}>
+        {t.e.tryAgain}
+      </Button>
     </div>
   );
 }

@@ -13,7 +13,7 @@ export default async function DispatchedPage({ searchParams }: PageProps<"/dispa
   return (
     <>
       <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.d.title} />
-      <DispatchedView lang={user.language} list={list} showingCancelled={all === "1"} />
+      <DispatchedView lang={user.language} list={list} showingCancelled={all === "1"} canEnter={user.role !== "viewer"} />
     </>
   );
 }

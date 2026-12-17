@@ -31,6 +31,12 @@ const en = {
   pendingHint: "What is still to send",
   logout: "Log out",
   offline: "Offline: entries are saved on this phone and will sync later",
+  offlineNote: "No internet, so this may be out of date. New entries are kept on this phone and sent later.",
+  crash: {
+    title: "This screen couldn't open",
+    hint: "Try again. If it happens again, wait a few minutes. Entries already saved are safe.",
+    code: "Code",
+  },
   install: "Install",
   installHint: "Install Godown on this phone for quick access",
   installIos: "To install: in Safari tap •••, then Share → “Add to Home Screen”",
@@ -908,7 +914,7 @@ const en = {
     NAME_REQUIRED: "Enter a name",
     IN_USE: "Already used in orders, dispatches or stock, so it can't be deleted. Hide it instead.",
     UNIT_LOCKED: "The unit can't change after the item has been used",
-    UNKNOWN: "Something went wrong. Try again.",
+    UNKNOWN: "Something went wrong. Wait a minute and try again. If it happens again, close the app and open it again.",
     VOICE_TOO_LONG: "Voice note is too long. Keep it under 2 minutes, or send it in parts.",
   } as Record<string, string>,
 };
@@ -940,6 +946,12 @@ const hi: Messages = {
   pendingHint: "किसका कितना बाकी है",
   logout: "लॉग आउट",
   offline: "इंटरनेट नहीं है: एंट्री फ़ोन में सेव है, बाद में अपने-आप भेजी जाएगी",
+  offlineNote: "इंटरनेट नहीं है, इसलिए जानकारी पुरानी हो सकती है। नई एंट्री फ़ोन में रहेगी और बाद में भेजी जाएगी।",
+  crash: {
+    title: "यह स्क्रीन नहीं खुली",
+    hint: "फिर कोशिश करें। दोबारा ऐसा हो तो कुछ मिनट रुकें। सेव की हुई एंट्री सुरक्षित है।",
+    code: "कोड",
+  },
   install: "इंस्टॉल",
   installHint: "जल्दी खोलने के लिए गोदाम को फ़ोन पर इंस्टॉल करें",
   installIos: "इंस्टॉल करने के लिए: Safari में ••• दबाएँ, फिर Share → “Add to Home Screen”",
@@ -1801,7 +1813,7 @@ const hi: Messages = {
     NAME_REQUIRED: "नाम लिखें",
     IN_USE: "ऑर्डर, डिस्पैच या स्टॉक में इस्तेमाल हो चुका है, इसलिए हटा नहीं सकते। छुपा दें।",
     UNIT_LOCKED: "इस्तेमाल होने के बाद यूनिट नहीं बदल सकती",
-    UNKNOWN: "कुछ गड़बड़ हुई। फिर कोशिश करें।",
+    UNKNOWN: "कुछ गड़बड़ हुई। एक मिनट रुककर फिर कोशिश करें। दोबारा ऐसा हो तो ऐप बंद करके फिर खोलें।",
     VOICE_TOO_LONG: "आवाज़ बहुत लंबी है। 2 मिनट से छोटी रखें, या हिस्सों में भेजें।",
   },
 };

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ButtonLink } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/field";
+import { NoMatch } from "@/components/ui/feedback";
 import { messages, type Lang } from "@/i18n/messages";
 import { formatQty } from "@/lib/qty";
 
@@ -43,6 +44,7 @@ export function ItemList({ lang, list }: { lang: Lang; list: Row[] }) {
       <label className="flex min-h-12 items-center justify-end gap-3 text-base text-ink-muted">
         <input type="checkbox" className="size-6 accent-brand" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> {t.m.showHidden}
       </label>
+      {q && !groups.length && <NoMatch t={t} onClear={() => setQ("")} />}
       {groups.map(([product, rows]) => (
         <section key={product} className="overflow-hidden rounded-card bg-surface shadow-card">
           {(rows.length > 1 || rows[0].variant) && <p className="border-b border-line px-4 pt-3 pb-2 font-bold">{product}</p>}

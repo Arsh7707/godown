@@ -7,7 +7,7 @@ import type { OrderListRow } from "@/ledger/queries";
 import { OrderRow } from "@/components/order-bits";
 import { orderStatus } from "@/components/ui/status";
 import { Chips, SearchInput } from "@/components/ui/field";
-import { EmptyState } from "@/components/ui/feedback";
+import { EmptyState, NoMatch } from "@/components/ui/feedback";
 import { ActionBar, Page } from "@/components/ui/screen";
 import { ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
@@ -25,6 +25,14 @@ export function OrdersView({ lang, orders, canEnter, itemId }: { lang: Lang; ord
   const itemName = itemId ? orders.flatMap((o) => o.lines).find((l) => l.itemId === itemId)?.itemName : undefined;
   const count = (f: Filter) => forItem.filter(({ s }) => matches(f, s)).length;
   const shown = forItem.filter(({ o, s }) => matches(filter, s) && (!q || norm([o.partyName, ...o.lines.map((l) => l.itemName)].join(" ")).includes(norm(q))));
+
+  // Nothing under this filter: with no orders at all, or no open ones, the next step is a new order.
+  const offerNew = canEnter && !shown.length && !q && (filter === "open" || !forItem.length);
+  const newOrder = (
+    <ButtonLink href="/order/new" variant="primary" size="lg" block icon="plus">
+      {t.newOrder}
+    </ButtonLink>
+  );
 
   return (
     <Page>
@@ -54,16 +62,19 @@ export function OrdersView({ lang, orders, canEnter, itemId }: { lang: Lang; ord
             </li>
           ))}
         </ul>
+      ) : q || (!offerNew && forItem.length > 0) ? (
+        <NoMatch
+          t={t}
+          onClear={() => {
+            setQ("");
+            setFilter("all");
+          }}
+        />
       ) : (
-        <EmptyState icon="orders" title={t.ui.orders.none} hint={filter === "open" ? t.p.nothingPending : t.ui.orders.noneHint} />
+        <EmptyState icon="orders" title={t.ui.orders.none} hint={filter === "open" ? t.p.nothingPending : t.ui.orders.noneHint} action={offerNew && newOrder} />
       )}
-      {canEnter && (
-        <ActionBar>
-          <ButtonLink href="/order/new" variant="primary" size="lg" block icon="plus">
-            {t.newOrder}
-          </ButtonLink>
-        </ActionBar>
-      )}
+      {/* One New order button at a time: in the empty list, or pinned at the bottom. */}
+      {canEnter && !offerNew && <ActionBar>{newOrder}</ActionBar>}
     </Page>
   );
 }

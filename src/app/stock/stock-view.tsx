@@ -8,7 +8,7 @@ import { formatQty } from "@/lib/qty";
 import { fill } from "@/lib/text";
 import { ActionBar, Page } from "@/components/ui/screen";
 import { SearchInput } from "@/components/ui/field";
-import { EmptyState } from "@/components/ui/feedback";
+import { EmptyState, NoMatch } from "@/components/ui/feedback";
 import { ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 
@@ -50,6 +50,8 @@ export function StockView({ lang, rows, canEnter, isOwner }: { lang: Lang; rows:
   }, [shown]);
   const lowCount = rows.filter((r) => r.low || r.inStock < 0).length;
 
+  const none = rows.length === 0;
+
   return (
     <Page>
       <div className="flex gap-2">
@@ -72,7 +74,35 @@ export function StockView({ lang, rows, canEnter, isOwner }: { lang: Lang; rows:
         {t.s.live}
       </p>
 
-      {groups.length === 0 && <EmptyState icon="stock" title={t.s.none} />}
+      {groups.length === 0 && !none && (
+        <NoMatch
+          t={t}
+          onClear={() => {
+            setQ("");
+            setLowOnly(false);
+          }}
+        />
+      )}
+      {/* Nothing in stock yet: the one next step moves up here from the buttons below. */}
+      {none && (
+        <EmptyState
+          icon="stock"
+          title={t.s.none}
+          action={
+            isOwner ? (
+              <ButtonLink href="/stock/new-product" variant="primary" size="lg" block icon="plus">
+                {t.s.newProduct}
+              </ButtonLink>
+            ) : (
+              canEnter && (
+                <ButtonLink href="/stock/in?mode=receipt" variant="go" size="lg" block icon="download">
+                  {t.s.goodsIn}
+                </ButtonLink>
+              )
+            )
+          }
+        />
+      )}
       {groups.map(([product, items]) => {
         const grouped = items.length > 1 || !!items[0].variant;
         return (
@@ -116,13 +146,13 @@ export function StockView({ lang, rows, canEnter, isOwner }: { lang: Lang; rows:
         );
       })}
 
-      {isOwner && (
+      {isOwner && !none && (
         <ButtonLink href="/stock/new-product" variant="secondary" size="md" block icon="plus" className="border-dashed">
           {t.s.newProduct}
         </ButtonLink>
       )}
 
-      {canEnter && (
+      {canEnter && (isOwner || !none) && (
         <ActionBar>
           <ButtonLink href="/stock/in?mode=count" variant="secondary" size="lg" icon="count" className="flex-1 whitespace-nowrap">
             {t.s.count}

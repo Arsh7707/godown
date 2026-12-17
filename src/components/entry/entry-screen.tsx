@@ -587,7 +587,7 @@ export function EntryScreen({
 function Shell({ t, title, children, back = "/" }: { t: Messages; title: string; children: React.ReactNode; back?: string }) {
   return (
     <>
-      <TaskHeader title={title} back={back} backLabel={t.ui.back} />
+      <TaskHeader title={title} back={back} backLabel={t.ui.back} offlineNote={false} />
       <main className="mx-auto w-full max-w-lg flex-1 px-4 pt-5">{children}</main>
     </>
   );

@@ -8,6 +8,7 @@ import { messages } from "@/i18n/messages";
 import { AppHeader } from "@/components/app-header";
 import { Page } from "@/components/ui/screen";
 import { ListRow, RowGroup } from "@/components/ui/card";
+import { ButtonLink } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
 
 export default async function BillsPage() {
@@ -21,7 +22,16 @@ export default async function BillsPage() {
       <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.b.title} />
       <Page>
         {list.length === 0 ? (
-          <EmptyState icon="bill" title={t.b.none} hint={t.b.noneHint} />
+          <EmptyState
+            icon="bill"
+            title={t.b.none}
+            hint={t.b.noneHint}
+            action={
+              <ButtonLink href="/dispatches" variant="primary" size="lg" block icon="truck">
+                {t.d.title}
+              </ButtonLink>
+            }
+          />
         ) : (
           <RowGroup>
             {list.map((b) => (

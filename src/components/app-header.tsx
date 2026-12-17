@@ -5,6 +5,7 @@ import Link from "next/link";
 import { messages, type Lang } from "@/i18n/messages";
 import { LangToggle } from "./lang-toggle";
 import { SideMenu, type MenuInfo } from "./side-menu";
+import { OfflineNote } from "./offline-note";
 import { Icon } from "./ui/icons";
 
 /**
@@ -43,6 +44,7 @@ export function AppHeader({ companyName, userName, lang, back, title, menu }: { 
         </div>
         <LangToggle lang={lang} onChange={setLang} />
       </div>
+      <OfflineNote />
     </header>
   );
 }

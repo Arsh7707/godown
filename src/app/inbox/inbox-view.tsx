@@ -6,11 +6,13 @@ import { messages, type Lang } from "@/i18n/messages";
 import { remove, useAutoSync, useOutbox, type OutboxItem } from "@/client/outbox";
 import { currentFirm } from "@/client/api";
 import { switchFirm } from "@/client/firm";
+import { ButtonLink } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/feedback";
 
 /** Entries kept on this phone: captures to review, entries waiting to send, and ones the server refused. */
-export function InboxView({ lang }: { lang: Lang }) {
+export function InboxView({ lang, canEnter }: { lang: Lang; canEnter: boolean }) {
   const t = messages(lang);
-  const online = useAutoSync();
+  useAutoSync();
   const items = useOutbox();
   const when = (ms: number) => formatDateTimeIST(ms);
   const kindLabel = (k: OutboxItem["kind"]) => ({ order: t.inbox.orderLabel, dispatch: t.inbox.dispatchLabel, receipt: t.s.goodsIn, count: t.s.count })[k];
@@ -33,7 +35,7 @@ export function InboxView({ lang }: { lang: Lang }) {
         </Link>
       );
     if (i.state === "failed") {
-      status = t.err[i.error ?? ""] ?? i.error ?? t.err.UNKNOWN;
+      status = t.err[i.error ?? ""] ?? t.err.UNKNOWN;
       action =
         i.type === "save" ? (
           <Link href={link("fix")} className="rounded-control bg-status-pending px-4 py-2.5 font-semibold text-ink-inverse">
@@ -82,8 +84,25 @@ export function InboxView({ lang }: { lang: Lang }) {
 
   return (
     <main className="mx-auto w-full max-w-lg flex-1 space-y-3 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">
-      {!online && <p className="rounded-control bg-ink p-3 text-sm text-ink-inverse">{t.offline}</p>}
-      {items.length ? [...items].reverse().map(row) : <p className="py-16 text-center text-ink-subtle">{t.inbox.empty}</p>}
+      {items.length ? (
+        [...items].reverse().map(row)
+      ) : (
+        <EmptyState
+          icon="checkCircle"
+          title={t.inbox.empty}
+          action={
+            canEnter ? (
+              <ButtonLink href="/order/new" variant="primary" size="lg" block icon="plus">
+                {t.newOrder}
+              </ButtonLink>
+            ) : (
+              <ButtonLink href="/" variant="primary" size="lg" block icon="home">
+                {t.e.home}
+              </ButtonLink>
+            )
+          }
+        />
+      )}
     </main>
   );
 }
