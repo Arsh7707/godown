@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { messages, type Lang } from "@/i18n/messages";
 import type { OrderListRow } from "@/ledger/queries";
+import { searchList } from "@/lib/search";
 import { OrderRow } from "@/components/order-bits";
 import { orderStatus } from "@/components/ui/status";
 import { Chips, SearchInput } from "@/components/ui/field";
@@ -12,7 +13,6 @@ import { ActionBar, Page } from "@/components/ui/screen";
 import { ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 type Filter = "open" | "done" | "cancelled" | "all";
 
 /** Every order, open ones first by default; pending balance is the big number on each row. */
@@ -24,7 +24,11 @@ export function OrdersView({ lang, orders, canEnter, itemId }: { lang: Lang; ord
   const forItem = itemId ? withStatus.filter(({ o }) => o.lines.some((l) => l.itemId === itemId)) : withStatus;
   const itemName = itemId ? orders.flatMap((o) => o.lines).find((l) => l.itemId === itemId)?.itemName : undefined;
   const count = (f: Filter) => forItem.filter(({ s }) => matches(f, s)).length;
-  const shown = forItem.filter(({ o, s }) => matches(filter, s) && (!q || norm([o.partyName, ...o.lines.map((l) => l.itemName)].join(" ")).includes(norm(q))));
+  const shown = searchList(
+    forItem.filter(({ s }) => matches(filter, s)),
+    q,
+    ({ o }) => [o.partyName, ...o.lines.map((l) => l.itemName)],
+  );
 
   // Nothing under this filter: with no orders at all, or no open ones, the next step is a new order.
   const offerNew = canEnter && !shown.length && !q && (filter === "open" || !forItem.length);

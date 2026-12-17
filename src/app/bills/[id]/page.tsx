@@ -44,7 +44,7 @@ export default async function BillPage({ params }: PageProps<"/bills/[id]">) {
           <ol className="space-y-1 text-sm text-ink-muted">
             {b.history.map((h, i) => (
               <li key={h.rev}>
-                {h.rev === 1 ? t.b.made : h.status === "cancelled" ? t.b.cancelled : t.b.changed} · {h.by} · {formatDateTimeIST(h.at)}
+                {h.rev === 1 ? t.b.made : h.status === "cancelled" ? t.b.cancelled : t.b.changed} · {h.by} · {formatDateTimeIST(h.at, t.date)}
                 {i > 0 && h.number !== b.history[i - 1].number && (
                   <span>
                     {" "}

@@ -79,7 +79,7 @@ describe("order change proposal", () => {
 
 describe("model routing for changes", () => {
   const signal = new AbortController().signal;
-  const input = { order, catalog, instruction: "25 kar do", today: "2026-10-09", fromVoice: false };
+  const input = { order, catalog, instruction: "25 kar do", today: "2026-10-09", fromVoice: false, lang: "hi" as const };
   it("uses the cheap model when it is sure", async () => {
     const calls: string[] = [];
     await interpretChange({ simple: async () => (calls.push("simple"), out({})), complex: async () => (calls.push("complex"), out({})) }, input, signal);

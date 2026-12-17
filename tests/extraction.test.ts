@@ -4,7 +4,7 @@ import { buildEntries, emptyDraft, type EntryContext } from "@/extraction/draft"
 import { runExtraction } from "@/extraction/pipeline";
 import type { Entry, EntryKind, ModelOutput } from "@/extraction/schema";
 import { ExtractionError, type Catalog, type Extractor, type Transcriber } from "@/extraction/types";
-import { systemPrompt } from "@/extraction/prompt";
+import { systemPrompt, userText } from "@/extraction/prompt";
 import { RoutingExtractor } from "@/extraction/routing";
 
 const catalog: Catalog = {
@@ -55,7 +55,7 @@ function out(p: Partial<ModelOutput> & Partial<Entry> = {}): ModelOutput {
     entries: [entry(e)],
     unreadable: [],
     summary: "Sharma Textiles ko D-4012 ke 5 piece gaye",
-    summary_en: "Sent 5 pcs of D-4012 to Sharma Textiles.",
+    summary_full: "Sent 5 pcs of D-4012 to Sharma Textiles.",
     ...rest,
   };
 }
@@ -341,7 +341,7 @@ describe("pipeline", () => {
   const fakeExtractor = (fn: Extractor["extract"]): Extractor => ({ extract: fn });
   const okTranscriber: Transcriber = { transcribe: async () => ({ text: "Sharma ko paanch piece 4012 gaye", languageCode: "hi-IN" }) };
   const neverTranscriber: Transcriber = { transcribe: () => new Promise(() => {}) };
-  const base = { kind: "dispatch" as const, catalog };
+  const base = { kind: "dispatch" as const, catalog, lang: "hi" as const };
 
   it("text → draft, ready to confirm", async () => {
     let seen: string | null | undefined;
@@ -359,7 +359,7 @@ describe("pipeline", () => {
       { ...base, text: "  Sharma ko 5 piece D-4012 gaye " },
     );
     expect(seen).toBe("Sharma ko 5 piece D-4012 gaye");
-    expect(r).toMatchObject({ ok: true, summaryEn: "Sent 5 pcs of D-4012 to Sharma Textiles.", sourceText: "Sharma ko 5 piece D-4012 gaye", entries: [{ readyToConfirm: true, draft: { sourceText: "Sharma ko 5 piece D-4012 gaye" } }] });
+    expect(r).toMatchObject({ ok: true, summaryFull: "Sent 5 pcs of D-4012 to Sharma Textiles.", sourceText: "Sharma ko 5 piece D-4012 gaye", entries: [{ readyToConfirm: true, draft: { sourceText: "Sharma ko 5 piece D-4012 gaye" } }] });
   });
 
   it("voice → transcript → extraction, with catalog names as key terms", async () => {
@@ -434,6 +434,14 @@ describe("pipeline", () => {
     expect(called).toBe(false);
   });
 
+  it("passes the user's language from the pipeline to the model", async () => {
+    for (const lang of ["hi", "en"] as const) {
+      let got = "";
+      await runExtraction({ extractor: fakeExtractor(async (req) => ((got = req.lang), out())), transcriber: okTranscriber, now: () => NOW }, { ...base, lang, text: "x" });
+      expect(got).toBe(lang);
+    }
+  });
+
   it("passes the photo through to the extractor", async () => {
     let gotImage = false;
     await runExtraction(
@@ -452,6 +460,11 @@ describe("prompt", () => {
     expect(p).not.toMatch(/2026/);
     expect(systemPrompt("dispatch", catalog)).toBe(p);
   });
+  it("asks for summaries in the language the person reads the app in, in the uncached part", () => {
+    const turn = (lang: "hi" | "en") => userText({ text: "Sharma ko 5 piece", hasImage: false, today: TODAY, weekday: "Thursday", fromVoice: false, lang });
+    expect(turn("hi")).toContain("The reader's language is Hindi, in Devanagari letters");
+    expect(turn("en")).toContain("The reader's language is English");
+  });
 });
 
 describe("model routing", () => {
@@ -462,6 +475,7 @@ describe("model routing", () => {
     fromVoice: false,
     today: TODAY,
     weekday: "Thursday",
+    lang: "hi" as const,
     ...p,
   });
   const signal = new AbortController().signal;

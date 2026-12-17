@@ -7,6 +7,7 @@ import { SearchInput } from "@/components/ui/field";
 import { NoMatch } from "@/components/ui/feedback";
 import { messages, type Lang } from "@/i18n/messages";
 import { formatQty } from "@/lib/qty";
+import { searchList } from "@/lib/search";
 
 interface Row {
   id: string;
@@ -19,7 +20,6 @@ interface Row {
   free: number | null;
   aliases: { alias: string }[];
 }
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 const num = (c: number | null) => (c === null ? "—" : c < 0 ? `−${formatQty(-c)}` : formatQty(c));
 
 export function ItemList({ lang, list }: { lang: Lang; list: Row[] }) {
@@ -28,11 +28,8 @@ export function ItemList({ lang, list }: { lang: Lang; list: Row[] }) {
   const [hidden, setHidden] = useState(false);
   const groups = useMemo(() => {
     const m = new Map<string, Row[]>();
-    for (const r of list) {
-      if (!hidden && !r.active) continue;
-      if (![r.name, ...r.aliases.map((a) => a.alias)].some((s) => norm(s).includes(norm(q)))) continue;
-      m.set(r.product, [...(m.get(r.product) ?? []), r]);
-    }
+    const found = searchList(list.filter((r) => hidden || r.active), q, (r) => [r.name, ...r.aliases.map((a) => a.alias)]);
+    for (const r of found) m.set(r.product, [...(m.get(r.product) ?? []), r]);
     return [...m.entries()];
   }, [list, q, hidden]);
   return (

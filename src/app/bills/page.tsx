@@ -40,7 +40,7 @@ export default async function BillsPage() {
                 href={`/bills/${b.id}`}
                 icon="bill"
                 title={b.partyName}
-                subtitle={[b.number, formatDay(b.billDate), b.kind === "kacha" ? t.b.kachaBill : null, b.status === "cancelled" ? t.b.cancelled : null].filter(Boolean).join(" · ")}
+                subtitle={[b.number, formatDay(b.billDate, t.date), b.kind === "kacha" ? t.b.kachaBill : null, b.status === "cancelled" ? t.b.cancelled : null].filter(Boolean).join(" · ")}
                 value={<span className={`num font-bold ${b.status === "cancelled" ? "text-ink-subtle line-through" : ""}`}>{formatRupees(b.total)}</span>}
               />
             ))}

@@ -94,4 +94,14 @@ describe("UI messages", () => {
     expect(walk(messages("en"), "en")).toEqual([]);
     expect(walk(messages("hi"), "hi")).toEqual([]);
   });
+  it("every action written to the activity log has a name in both languages", async () => {
+    const { messages } = await import("@/i18n/messages");
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const actions = new Set<string>();
+    for (const dir of ["ledger", "stock", "billing", "masters", "import"])
+      for (const f of readdirSync(`src/${dir}`).filter((x) => x.endsWith(".ts")))
+        for (const m of readFileSync(`src/${dir}/${f}`, "utf8").matchAll(/(?:(?:audit|log)\(\w+, ctx, |action: )"([a-z]+\.[a-z.]+)"/g)) actions.add(m[1]);
+    expect(actions.size).toBeGreaterThan(25);
+    for (const lang of ["en", "hi"] as const) expect([...actions].filter((a) => !messages(lang).a.act[a]), lang).toEqual([]);
+  });
 });

@@ -10,7 +10,6 @@ import { NetworkError, newId, postJson } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
 import { formatQty } from "@/lib/qty";
 
-const fmtDate = (d: string) => formatDay(d);
 
 /** "12.5" → 1250; null if not a positive amount with at most 2 decimals. */
 function toCenti(s: string): number | null {
@@ -65,7 +64,7 @@ function LineCard({ t, line, owner, run, busy }: { t: Messages; line: UnmatchedL
         <div className="min-w-0">
           <p className="text-lg font-semibold">{line.itemName}</p>
           <Link href={`/dispatches/${line.dispatchId}`} className="inline-flex min-h-12 items-center text-sm text-brand underline">
-            {t.u.sentOn} {fmtDate(line.dispatchDate)} · {line.days === 0 ? t.p.today : `${line.days} ${t.p.days}`}
+            {t.u.sentOn} {formatDay(line.dispatchDate, t.date)} · {line.days === 0 ? t.p.today : `${line.days} ${t.p.days}`}
           </Link>
         </div>
         <div className="shrink-0 text-right">
@@ -86,12 +85,12 @@ function LineCard({ t, line, owner, run, busy }: { t: Messages; line: UnmatchedL
           {line.orders.map((o) => (
             <div key={o.orderLineId} className="flex items-center gap-2">
               <Link href={`/orders/${o.orderId}`} className="flex min-h-12 min-w-0 flex-1 items-center text-sm underline">
-                {t.u.orderOf} {fmtDate(o.orderDate)} · {t.u.owes} {formatQty(o.balance)}
+                {t.u.orderOf} {formatDay(o.orderDate, t.date)} · {t.u.owes} {formatQty(o.balance)}
               </Link>
               {owner && (
                 <input
                   inputMode="decimal"
-                  aria-label={`${t.u.amount} ${fmtDate(o.orderDate)}`}
+                  aria-label={`${t.u.amount} ${formatDay(o.orderDate, t.date)}`}
                   value={amounts[o.orderLineId] ?? ""}
                   onChange={(e) => setAmounts((a) => ({ ...a, [o.orderLineId]: e.target.value }))}
                   className="min-h-12 w-20 rounded-lg border border-line-strong bg-surface px-2 py-2 text-right text-lg"
@@ -204,7 +203,7 @@ export function UnmatchedView({ lang, open, dismissed, role }: { lang: Lang; ope
                 {p.lines.map((l) => (
                   <div key={l.dispatchLineId} className="flex items-center justify-between gap-2 text-sm">
                     <span className="min-w-0">
-                      {l.itemName} · {formatQty(l.unmatched)} {l.unit} · {fmtDate(l.dispatchDate)}
+                      {l.itemName} · {formatQty(l.unmatched)} {l.unit} · {formatDay(l.dispatchDate, t.date)}
                       <span className="block text-xs text-ink-subtle">
                         ✓ {l.dismissed?.by}
                         {l.dismissed?.reason ? `: ${l.dismissed.reason}` : ""}

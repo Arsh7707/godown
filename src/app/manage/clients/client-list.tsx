@@ -4,12 +4,12 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { messages, type Lang } from "@/i18n/messages";
+import { searchList } from "@/lib/search";
 import { mfield, useManage } from "@/components/manage-ui";
 import { Icon } from "@/components/ui/icons";
 import { SearchInput } from "@/components/ui/field";
 import { NoMatch } from "@/components/ui/feedback";
 
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
 export function ClientList({ lang, list }: { lang: Lang; list: { id: string; name: string; phone: string | null; city: string | null; active: boolean; aliases: { alias: string }[] }[] }) {
   const t = messages(lang);
@@ -19,7 +19,7 @@ export function ClientList({ lang, list }: { lang: Lang; list: { id: string; nam
   const [newName, setNewName] = useState("");
   const { act, busy, message } = useManage(t);
   const shown = useMemo(
-    () => list.filter((p) => (hidden || p.active) && [p.name, ...p.aliases.map((a) => a.alias)].some((s) => norm(s).includes(norm(q)))),
+    () => searchList(list.filter((p) => hidden || p.active), q, (p) => [p.name, ...p.aliases.map((a) => a.alias)]),
     [list, q, hidden],
   );
   return (

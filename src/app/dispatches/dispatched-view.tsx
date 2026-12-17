@@ -6,20 +6,15 @@ import Link from "next/link";
 import { messages, type Lang } from "@/i18n/messages";
 import type { DispatchSummary } from "@/ledger/queries";
 import { formatQty } from "@/lib/qty";
+import { searchList } from "@/lib/search";
 import { ButtonLink } from "@/components/ui/button";
 import { EmptyState, NoMatch } from "@/components/ui/feedback";
 
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
-const fmtDate = (d: string) => formatDay(d, { weekday: true, year: true });
 
 export function DispatchedView({ lang, list, showingCancelled, canEnter }: { lang: Lang; list: DispatchSummary[]; showingCancelled: boolean; canEnter: boolean }) {
   const t = messages(lang);
   const [q, setQ] = useState("");
-  const shown = useMemo(() => {
-    const n = norm(q);
-    if (!n) return list;
-    return list.filter((d) => [d.partyName, d.lrNumber ?? "", d.transport ?? "", d.takenBy ?? "", ...d.lines.map((l) => l.itemName)].some((s) => norm(s).includes(n)));
-  }, [list, q]);
+  const shown = useMemo(() => searchList(list, q, (d) => [d.partyName, d.lrNumber, d.transport, d.takenBy, ...d.lines.map((l) => l.itemName)]), [list, q]);
   // Group by date
   const groups: [string, DispatchSummary[]][] = [];
   for (const d of shown) {
@@ -53,7 +48,7 @@ export function DispatchedView({ lang, list, showingCancelled, canEnter }: { lan
         ))}
       {groups.map(([date, ds]) => (
         <section key={date} className="space-y-2">
-          <h2 className="text-sm font-semibold text-ink-subtle">{fmtDate(date)}</h2>
+          <h2 className="text-sm font-semibold text-ink-subtle">{formatDay(date, t.date, { weekday: true, year: true })}</h2>
           {ds.map((d) => (
             <Link key={d.dispatchId} href={`/dispatches/${d.dispatchId}`} className={`block space-y-1.5 rounded-card bg-surface p-4 shadow-card active:bg-sunken ${d.status === "cancelled" ? "opacity-50" : ""}`}>
               <div className="flex items-baseline justify-between gap-2">

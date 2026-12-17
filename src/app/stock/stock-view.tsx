@@ -5,6 +5,7 @@ import Link from "next/link";
 import { messages, type Lang, type Messages } from "@/i18n/messages";
 import type { StockRow } from "@/stock/service";
 import { formatQty } from "@/lib/qty";
+import { searchList } from "@/lib/search";
 import { fill } from "@/lib/text";
 import { ActionBar, Page } from "@/components/ui/screen";
 import { SearchInput } from "@/components/ui/field";
@@ -12,7 +13,6 @@ import { EmptyState, NoMatch } from "@/components/ui/feedback";
 import { ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 const signed = (c: number) => (c < 0 ? `−${formatQty(-c)}` : formatQty(c));
 
 /** Below zero or low: a badge with an icon and words, never colour alone. */
@@ -42,7 +42,7 @@ export function StockView({ lang, rows, canEnter, isOwner }: { lang: Lang; rows:
   const t = messages(lang);
   const [q, setQ] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
-  const shown = useMemo(() => rows.filter((r) => (!lowOnly || r.low || r.inStock < 0) && norm(r.name).includes(norm(q))), [rows, q, lowOnly]);
+  const shown = useMemo(() => searchList(rows.filter((r) => !lowOnly || r.low || r.inStock < 0), q, (r) => [r.name]), [rows, q, lowOnly]);
   const groups = useMemo(() => {
     const m = new Map<string, StockRow[]>();
     for (const r of shown) m.set(r.product, [...(m.get(r.product) ?? []), r]);
