@@ -10,6 +10,7 @@ import type { Catalog, Draft, ExtractionResult } from "@/extraction/types";
 import type { MatchResult } from "@/extraction/matcher";
 import { normalizeName } from "@/lib/normalize";
 import { toCenti } from "@/lib/qty";
+import { claudeCost } from "@/lib/ai-prices";
 
 const DIR = "fixtures";
 const IMAGE: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
@@ -106,21 +107,15 @@ async function main() {
   const cases = files.filter((f) => !filter || f.includes(filter)).sort();
   if (!cases.length) return console.log("No cases found in fixtures/. See fixtures/README.md.");
 
-  // $ per million tokens: [input, output]. Cache reads are billed at 0.1x input, cache writes at 1.25x.
-  const PRICES: Record<string, [number, number]> = {
-    "claude-opus-5-5": [4, 20],
-    "claude-sonnet-5-5": [2, 10],
-    "claude-haiku-4-5": [1, 5],
-  };
   let cost = 0;
   let lastCost = 0;
+  const unpriced = new Set<string>();
   let route: Route | null = null;
   const models: string[] = [];
   const deps = defaultDeps({
     onUsage: (u, model) => {
-      const [i, o] = PRICES[model] ?? [NaN, NaN];
-      const c =
-        (u.input_tokens * i + (u.cache_creation_input_tokens ?? 0) * i * 1.25 + (u.cache_read_input_tokens ?? 0) * i * 0.1 + u.output_tokens * o) / 1e6;
+      const { usd: c, known } = claudeCost(u, model);
+      if (!known) unpriced.add(model);
       lastCost += c;
       cost += c;
       models.push(model.replace("claude-", ""));
@@ -192,7 +187,7 @@ async function main() {
   console.log(
     `\n${cases.length} cases, ${failures} failed to extract. Names: ${names.auto} auto-matched, ${names.pick} in choices, ${names.miss} not offered, ${names.wrong} WRONG. Fields: ${fields.ok} ok, ${fields.wrong} wrong.`,
   );
-  console.log(`API cost this run: $${cost.toFixed(4)}`);
+  console.log(`API cost this run: $${cost.toFixed(4)}${unpriced.size ? ` (at least: no price for ${[...unpriced].join(", ")}, counted at the dearest known price)` : ""}`);
   console.log("(A WRONG name means an automatic match picked the wrong entry: that should never happen.)");
   mkdirSync(path.join(DIR, "results"), { recursive: true });
   const out = path.join(DIR, "results", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`);

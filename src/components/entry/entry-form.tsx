@@ -9,6 +9,9 @@ import { formatQty, toCenti } from "@/lib/qty";
 import { getJson, NetworkError, postJson } from "@/client/api";
 import type { Catalog, CatalogItem, CatalogParty } from "@/client/catalog";
 import { put as queue } from "@/client/outbox";
+import { dropDraft, saveDraft, useDrafts } from "@/client/drafts";
+import { restoreForm } from "@/client/draft-rules";
+import { DraftCard } from "./draft-card";
 import { Picker } from "./picker";
 import { unitChoices, unitKey, unitLabel } from "@/lib/units";
 import { SourceSummary } from "./source-summary";
@@ -34,6 +37,8 @@ export type SaveOutcome = Share | { queued: true; label: string };
 /** New entry, or a correction of an existing order / dispatch. */
 export type FormMode = { type: "create" } | { type: "correctOrder"; orderId: string; baseRev: number } | { type: "correctDispatch"; dispatchId: string; baseRev: number };
 
+/** Save waits this long for the stock check before going ahead, so a bad connection isn't waited for twice. */
+const STOCK_CHECK_MS = 4_000;
 
 export function EntryForm({
   kind,
@@ -46,6 +51,7 @@ export function EntryForm({
   source,
   issues: _issues = [],
   mode = { type: "create" },
+  restored = false,
   onSaved,
   onCancel,
 }: {
@@ -59,6 +65,8 @@ export function EntryForm({
   source: EntrySource;
   issues?: Issue[];
   mode?: FormMode;
+  /** `initial` is already what was typed earlier, so don't offer it again. */
+  restored?: boolean;
   onSaved: (outcome: SaveOutcome) => void;
   onCancel: () => void;
 }) {
@@ -76,6 +84,18 @@ export function EntryForm({
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const correcting = mode.type !== "create";
+
+  // Typed but not saved: kept on the phone from the first change, until it is saved or removed.
+  const draftId = mode.type === "create" ? source.entryCaptureId : `edit:${mode.type === "correctOrder" ? mode.orderId : mode.dispatchId}`;
+  // Compared with what the form opened with: a background reload passes a new, equal `initial`.
+  const [openedWith] = useState(initial);
+  const touched = f !== openedWith || !!reason;
+  useEffect(() => {
+    if (touched) saveDraft({ id: draftId, kind, form: f, source, reason, baseRev });
+  }, [touched, draftId, kind, f, source, reason, baseRev]);
+  // What was typed here before leaving. A correction is only offered on the version it was typed on.
+  const earlier = useDrafts(kind).find((d) => d.id === draftId && (!correcting || d.baseRev === baseRev));
+  const offer = !touched && !restored ? earlier : undefined;
   // Date, notes, transport…: folded away unless something is already in them (or it is a correction).
   const [details, setDetails] = useState(() => correcting || !!(initial.promisedDate || initial.notes || initial.takenBy || initial.transport || initial.lrNumber) || (!!initial.date && initial.date !== today));
 
@@ -130,14 +150,14 @@ export function EntryForm({
   }
 
   // Dispatch: show where the goods will go (oldest open order first).
-  async function loadPlan(key: string) {
+  async function loadPlan(key: string, timeoutMs?: number) {
     const [partyId, dispatchDate, lines] = key.split("|");
     const r = await postJson<{ plan: DispatchPlan; stock: Record<string, number> }>("/api/dispatches/preview", {
       partyId,
       dispatchDate,
       lines: JSON.parse(lines),
       excludeDispatchId: mode.type === "correctDispatch" ? mode.dispatchId : undefined,
-    }).catch(() => null);
+    }, { timeoutMs }).catch(() => null);
     if (!r?.ok) return null;
     const loaded = { key, plan: r.plan, stock: r.stock ?? {} };
     setPlanFor(loaded);
@@ -170,7 +190,10 @@ export function EntryForm({
     const sendBody = correcting ? { ...body, baseRev, reason: reason.trim() || null } : body;
     try {
       const r = await postJson<{ share: Share }>(url, sendBody);
-      if (r.ok) onSaved(r.share);
+      if (r.ok) {
+        dropDraft(draftId);
+        onSaved(r.share);
+      }
       else setError(errorText(t, r.code, r.details));
     } catch (e) {
       if (!(e instanceof NetworkError)) return setError(t.err.UNKNOWN);
@@ -179,6 +202,7 @@ export function EntryForm({
       // No internet: keep it on the phone; it is sent automatically later.
       const label = `${isStock(kind) ? (kind === "receipt" ? t.s.goodsIn : t.s.count) : (party?.name ?? "?")}: ${body.lines.map((l) => `${itemById.get(l.itemId)?.name ?? "?"} ${l.quantity}`).join(", ")}`;
       await queue({ id: body.entryCaptureId, type: "save", kind, body, label, state: "queued" });
+      dropDraft(draftId);
       onSaved({ queued: true, label });
     } finally {
       setBusy(false);
@@ -196,6 +220,20 @@ export function EntryForm({
 
   return (
     <div className="space-y-5">
+      {offer && (
+        <DraftCard
+          t={t}
+          draft={offer}
+          catalog={catalog}
+          onContinue={() => {
+            const form = restoreForm(offer);
+            setF(form);
+            setReason(offer.reason ?? "");
+            if (form.date !== today || form.promisedDate || form.notes || form.takenBy || form.transport || form.lrNumber) setDetails(true);
+          }}
+        />
+      )}
+
       {/* Party (stock entries have none) */}
       {!isStock(kind) && (
         <div className="space-y-1.5">
@@ -391,11 +429,11 @@ export function EntryForm({
               return;
             }
             // The stock check loads a moment after typing; a quick tap on Save waits for it
-            // (offline it can't load, and the dispatch is kept on the phone as before).
+            // (with no signal it can't load, and the dispatch is kept on the phone as before).
             let short = shortfalls;
             if (planKey && !plan) {
               setBusy(true);
-              const loaded = await loadPlan(planKey);
+              const loaded = await loadPlan(planKey, STOCK_CHECK_MS);
               setBusy(false);
               if (loaded) short = shortfallsIn(loaded.stock);
             }
@@ -421,14 +459,13 @@ export function EntryForm({
           onClose={() => setPicker(null)}
           onPick={(id) => {
             set({ partyId: id });
-            setPicker(null);
           }}
           onCreate={async (name) => {
-            const r = await postJson<{ party: CatalogParty }>("/api/parties", { name });
+            const r = await postJson<{ party: CatalogParty }>("/api/parties", { name }).catch(() => null);
+            if (!r) return setError(t.err.NETWORK);
             if (!r.ok) return setError(t.err[r.code] ?? t.err.UNKNOWN);
             addParty(r.party);
             set({ partyId: r.party.id });
-            setPicker(null);
           }}
         />
       )}
@@ -447,14 +484,13 @@ export function EntryForm({
             // Dispatch: start from everything still pending for this party.
             const pend = !pickLine.quantity.trim() ? partyPending.find((p) => p.itemId === id && (p.unitCode ?? null) === unit) : undefined;
             setLine(pickLine.key, { itemId: id, unit, ...(pend ? { quantity: formatQty(pend.balance) } : {}) });
-            setPicker(null);
           }}
           onCreate={async (name, unit) => {
-            const r = await postJson<{ item: CatalogItem }>("/api/items", { name, unit });
+            const r = await postJson<{ item: CatalogItem }>("/api/items", { name, unit }).catch(() => null);
+            if (!r) return setError(t.err.NETWORK);
             if (!r.ok) return setError(t.err[r.code] ?? t.err.UNKNOWN);
             addItem(r.item);
             setLine(pickLine.key, { itemId: r.item.id, unit: unitForPick(pickLine.unitSaid, r.item.unit) });
-            setPicker(null);
           }}
         />
       )}

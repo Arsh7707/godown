@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { messages, type Lang } from "@/i18n/messages";
 import { ReminderSettings } from "./reminder-settings";
 import { switchFirm } from "@/client/firm";
+import { logout } from "@/client/logout";
 import { Icon, type IconName } from "./ui/icons";
 
 export interface MenuInfo {
@@ -241,7 +242,7 @@ export function SideMenu({
               <button
                 type="button"
                 onClick={async () => {
-                  await fetch("/api/auth/logout", { method: "POST" });
+                  await logout();
                   router.replace("/login");
                   router.refresh();
                 }}

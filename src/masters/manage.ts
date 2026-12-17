@@ -11,6 +11,7 @@ import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { auditLog, dispatchLines, dispatchRevisions, itemAliases, items, orderLineVersions, orderRevisions, parties, partyAliases, stockMovements } from "@/db/schema";
 import { LedgerError } from "@/lib/errors";
+import { isItemUnit } from "@/lib/units";
 import { normalizeName } from "@/lib/normalize";
 import { centiToDecimal, toCenti } from "@/lib/qty";
 import { stockOf, type Ctx } from "@/ledger/service";
@@ -219,6 +220,7 @@ export async function updateItem(
     } else newName = undefined;
 
     if (input.unit !== undefined && input.unit.trim() !== before.unit) {
+      if (input.unit.trim() && !isItemUnit(input.unit)) throw new LedgerError("INVALID_UNIT", "Not a unit", { unit: input.unit });
       if (await itemUsed(tx, stockOf(ctx), itemId)) throw new LedgerError("UNIT_LOCKED", "The unit can't change after the item is used");
       set.unit = input.unit.trim() || before.unit;
     }

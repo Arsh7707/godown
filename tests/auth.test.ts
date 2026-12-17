@@ -4,7 +4,7 @@ import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { DevOtpProvider } from "@/auth/otp-provider";
-import { MAX_SENDS_PER_HOUR, requestCode, revokeSession, userForToken, verifyCode, whyNotRegistered } from "@/auth/login";
+import { MAX_ATTEMPTS, MAX_SENDS_PER_HOUR, requestCode, revokeSession, userForToken, verifyCode, whyNotRegistered } from "@/auth/login";
 import { freshDb, makeCompany } from "./helpers";
 
 describe("phone numbers", () => {
@@ -77,6 +77,36 @@ describe("OTP login", () => {
     const second = await requestCode(db, dev, { phone: OWNER });
     await verifyCode(db, { phone: OWNER, code: second.showCode! });
     await expect(verifyCode(db, { phone: OWNER, code: second.showCode! })).rejects.toMatchObject({ code: "CODE_EXPIRED" });
+  });
+
+  it("holds the attempt cap when wrong guesses arrive together", async () => {
+    const { showCode } = await requestCode(db, dev, { phone: OWNER });
+    const wrong = showCode === "000000" ? "111111" : "000000";
+    // Promise.all interleaves the queries: every call reads the challenge before any update lands.
+    const results = await Promise.allSettled(Array.from({ length: 12 }, () => verifyCode(db, { phone: OWNER, code: wrong })));
+    const codes = results.map((r) => (r.status === "rejected" ? (r.reason as { code: string }).code : "OK"));
+    expect(codes.filter((c) => c === "CODE_WRONG")).toHaveLength(MAX_ATTEMPTS - 1);
+    expect(codes.filter((c) => c === "TOO_MANY_ATTEMPTS")).toHaveLength(12 - (MAX_ATTEMPTS - 1));
+    const [row] = await db.select().from(s.otpChallenges);
+    expect(row.attempts).toBe(MAX_ATTEMPTS);
+    // The right code is locked out too.
+    await expect(verifyCode(db, { phone: OWNER, code: showCode! })).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+  });
+
+  it("opens exactly one session when the right code is sent several times at once", async () => {
+    const { showCode } = await requestCode(db, dev, { phone: OWNER });
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => verifyCode(db, { phone: OWNER, code: showCode! })));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    for (const r of results) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "CODE_EXPIRED" });
+    expect(await db.select().from(s.sessions)).toHaveLength(1);
+  });
+
+  it("a right code does not use up a try", async () => {
+    await makeCompany(db, "Other Co");
+    const { showCode } = await requestCode(db, dev, { phone: OWNER });
+    for (let i = 0; i < MAX_ATTEMPTS + 1; i++) await expect(verifyCode(db, { phone: OWNER, code: showCode! })).rejects.toMatchObject({ code: "CHOOSE_COMPANY" });
+    const [row] = await db.select().from(s.otpChallenges);
+    expect(row.attempts).toBe(0);
   });
 
   it("expires codes after 10 minutes", async () => {

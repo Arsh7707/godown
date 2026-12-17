@@ -10,6 +10,8 @@ import { defineConfig, devices } from "@playwright/test";
 import { BASE, DB_URL, PORT } from "./e2e/env";
 
 const CI = !!process.env.CI;
+// Let tests intercept the service worker's own network requests (e2e/resilience.spec.ts fakes a hanging network).
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS ??= "1";
 
 export default defineConfig({
   testDir: "e2e",

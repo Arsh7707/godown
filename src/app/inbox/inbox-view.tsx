@@ -35,11 +35,12 @@ export function InboxView({ lang }: { lang: Lang }) {
     if (i.state === "failed") {
       status = t.err[i.error ?? ""] ?? i.error ?? t.err.UNKNOWN;
       action =
-        i.type === "save" ? (
-          <Link href={link("fix")} className="rounded-control bg-status-pending px-4 py-2.5 font-semibold text-ink-inverse">
+        // A photo or voice note that was refused opens too: try it again, or fill the form instead.
+        (
+          <Link href={link(i.type === "save" ? "fix" : "resume")} className="rounded-control bg-status-pending px-4 py-2.5 font-semibold text-ink-inverse">
             {t.inbox.fix}
           </Link>
-        ) : null;
+        );
     }
     if (i.type === "save" && i.state === "done") status = `✓ ${t.inbox.sent}`;
     if (elsewhere && i.state !== "done") {
@@ -63,7 +64,7 @@ export function InboxView({ lang }: { lang: Lang }) {
         <div className="flex items-center justify-between gap-3">
           <span className={`text-sm ${i.state === "failed" ? "text-danger" : "text-ink-subtle"}`}>{status}</span>
           <div className="flex items-center gap-2">
-            {(i.state === "failed" || (i.type === "save" && i.state === "done")) && (
+            {(i.state === "failed" || i.state === "read" || i.state === "done") && (
               <button onClick={() => remove(i.id)} className="px-2 py-2 text-sm text-ink-subtle">
                 {t.inbox.discard}
               </button>

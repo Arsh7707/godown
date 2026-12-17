@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { messages, type Lang } from "@/i18n/messages";
+import { send } from "@/client/api";
+import { JSON_TIMEOUT_MS } from "@/client/retry";
 import { LangToggle } from "@/components/lang-toggle";
 import Image from "next/image";
 import { inputClass } from "@/components/ui/field";
@@ -13,7 +15,7 @@ import { Icon } from "@/components/ui/icons";
 type Step = { kind: "phone" } | { kind: "code"; phone: string; devCode: string | null; whatsapp: boolean } | { kind: "company"; phone: string; code: string; companies: { id: string; name: string }[] };
 
 async function post(url: string, body: unknown) {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await send(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, JSON_TIMEOUT_MS);
   // A reply that isn't JSON (a crash or timeout page) is a server problem, not "no connection".
   return (await res.json().catch(() => ({ ok: false, code: "UNKNOWN", status: res.status }))) as { ok: boolean; code?: string; [k: string]: unknown };
 }

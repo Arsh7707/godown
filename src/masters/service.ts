@@ -6,6 +6,7 @@
 import type { Db } from "@/db/types";
 import { auditLog, itemAliases, items, parties, partyAliases } from "@/db/schema";
 import { LedgerError } from "@/lib/errors";
+import { isItemUnit } from "@/lib/units";
 import { normalizeName } from "@/lib/normalize";
 import { centiToDecimal, toCenti } from "@/lib/qty";
 import { and, eq } from "drizzle-orm";
@@ -50,6 +51,7 @@ export async function createItem(
   input: { name: string; unit: string; aliases?: string[]; product?: string; variant?: string | null; lowStockLevel?: string | number },
 ) {
   requireCreator(ctx);
+  if (!isItemUnit(input.unit)) throw new LedgerError("INVALID_UNIT", "Not a unit", { unit: input.unit });
   return db.transaction(async (tx) => {
     const [it] = await tx
       .insert(items)

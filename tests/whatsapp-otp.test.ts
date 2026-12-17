@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
-import { DevOtpProvider, OtpSendError, WhatsAppOtpProvider, otpProvider } from "@/auth/otp-provider";
+import { DevOtpProvider, OtpSendError, WhatsAppOtpProvider, devAccessCode, otpProvider } from "@/auth/otp-provider";
+import { accessCodeMatches } from "@/auth/crypto";
 import { LoginFailure, MAX_SENDS_PER_HOUR, requestCode, verifyCode } from "@/auth/login";
 import { freshDb, makeCompany } from "./helpers";
 
@@ -92,6 +93,29 @@ describe("WhatsApp login codes", () => {
     expect(otpProvider({ WHATSAPP_ACCESS_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "1" }).channel).toBe("whatsapp");
     expect(() => otpProvider({ WHATSAPP_ACCESS_TOKEN: "t" })).toThrow(/WHATSAPP_PHONE_NUMBER_ID/);
     expect(() => otpProvider({})).toThrow(/OTP_DEV_MODE/);
+  });
+
+  it("refuses on-screen codes in production without an access code", () => {
+    expect(() => otpProvider({ OTP_DEV_MODE: "true", VERCEL_ENV: "production" })).toThrow(/TEST_ACCESS_CODE/);
+    expect(() => otpProvider({ OTP_DEV_MODE: "true", VERCEL_ENV: "production", TEST_ACCESS_CODE: "  \n" })).toThrow(/TEST_ACCESS_CODE/);
+    expect(otpProvider({ OTP_DEV_MODE: "true", VERCEL_ENV: "production", TEST_ACCESS_CODE: "family" })).toBeInstanceOf(DevOtpProvider);
+    // Previews and local runs keep working without one.
+    expect(otpProvider({ OTP_DEV_MODE: "true", VERCEL_ENV: "preview" })).toBeInstanceOf(DevOtpProvider);
+    expect(otpProvider({ OTP_DEV_MODE: "true" })).toBeInstanceOf(DevOtpProvider);
+  });
+
+  it("asks for the access code only while codes are shown on screen", () => {
+    expect(devAccessCode({ OTP_DEV_MODE: "true", TEST_ACCESS_CODE: " family\n" })).toBe("family");
+    expect(devAccessCode({ OTP_DEV_MODE: "true", TEST_ACCESS_CODE: "" })).toBeUndefined();
+    expect(devAccessCode({ OTP_DEV_MODE: "false", TEST_ACCESS_CODE: "family" })).toBeUndefined();
+  });
+
+  it("compares access codes ignoring case and outer spaces, at any length", () => {
+    expect(accessCodeMatches("Family ", "family\n")).toBe(true);
+    expect(accessCodeMatches("famil", "family")).toBe(false);
+    expect(accessCodeMatches("family-and-more", "family")).toBe(false);
+    expect(accessCodeMatches(undefined, "family")).toBe(false);
+    expect(accessCodeMatches("", "family")).toBe(false);
   });
 });
 

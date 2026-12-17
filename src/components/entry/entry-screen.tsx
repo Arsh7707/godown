@@ -1,18 +1,21 @@
 "use client";
 import { formatDay } from "@/lib/dates";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { messages, type Lang, type Messages } from "@/i18n/messages";
 import type { DraftEntry, ExtractionResult, Issue } from "@/extraction/types";
 import type { DispatchPlan } from "@/ledger/service";
 import { formatQty, toCenti } from "@/lib/qty";
 import { unitKey, unitLabel } from "@/lib/units";
-import { NetworkError, newId, postJson, upload } from "@/client/api";
+import { getJson, NetworkError, newId, postJson } from "@/client/api";
 import { useCatalog, type CatalogItem } from "@/client/catalog";
-import { get as outboxGet, put as queue, remove as outboxRemove, useAutoSync } from "@/client/outbox";
+import { get as outboxGet, put as queue, readAgain, remove as outboxRemove, settled, update as outboxUpdate, useAutoSync, useOutbox, type CaptureItem } from "@/client/outbox";
+import { dropDraft, dropDraftsOf, useDrafts } from "@/client/drafts";
+import { restoreForm, type Draft as TypedDraft } from "@/client/draft-rules";
 import { clearShared, readShared } from "@/client/shared";
 import { audioSeconds, compressImage, normalizeAudio, useRecorder, voiceForUpload } from "@/client/media";
 import { Allocation, EntryForm, stockPhrase, type SaveOutcome } from "./entry-form";
+import { DraftCard } from "./draft-card";
 import { SourceSummary } from "./source-summary";
 import { fill, words } from "@/lib/text";
 import { TaskHeader } from "./task-header";
@@ -21,7 +24,7 @@ import { Notice } from "../ui/feedback";
 import { Icon } from "../ui/icons";
 import { Qty } from "../ui/screen";
 import { inputClass } from "../ui/field";
-import { emptyForm, extractionKind, formFromDraft, isStock, payload, saveUrl, type EntrySource, type FormKind, type FormState } from "./form-state";
+import { emptyForm, formFromDraft, isStock, payload, saveUrl, type EntrySource, type FormKind, type FormState } from "./form-state";
 
 type Kind = FormKind;
 interface Capture {
@@ -29,21 +32,36 @@ interface Capture {
   inputMethod: "photo" | "voice" | "text";
   attachmentId: string | null;
 }
-type BatchReady = { attachmentId: string } | { error: "network" | "other" };
+/** One of several photos chosen at once; `stored` settles once it is kept on the phone. */
 interface BatchPhoto {
   captureId: string;
-  blob: Promise<Blob>;
-  ready: Promise<BatchReady>;
+  stored: Promise<void>;
 }
-type EntryStatus = { state: "open" } | { state: "saved"; outcome: SaveOutcome } | { state: "skipped" };
+/** `outcome` is null for an entry saved earlier, before the capture was reopened from the Inbox. */
+type EntryStatus = { state: "open" } | { state: "saved"; outcome: SaveOutcome | null } | { state: "skipped" };
+type ReadOk = Extract<ExtractionResult, { ok: true }>;
+type ReviewStep = { s: "review"; capture: Capture; result: ReadOk; status: EntryStatus[] };
 
 type Step =
   | { s: "capture" }
   | { s: "typing" }
+  /** Getting a photo or recording ready on the phone: a moment, no network. */
   | { s: "busy"; label: string }
-  | { s: "review"; capture: Capture; result: Extract<ExtractionResult, { ok: true }>; status: EntryStatus[] }
-  | { s: "form"; initial: FormState; source: EntrySource; issues: Issue[]; back: Step | null; entryIndex: number | null }
-  | { s: "queuedCapture" }
+  /** Kept in the outbox, being sent and read. Nobody has to wait here: it ends up in the Inbox. */
+  | { s: "reading"; captureId: string }
+  | ReviewStep
+  | {
+      s: "form";
+      initial: FormState;
+      source: EntrySource;
+      issues: Issue[];
+      back: Step | null;
+      entryIndex: number | null;
+      /** `initial` is what was typed earlier. */
+      restored?: boolean;
+      /** This capture could not be read: offer to try again. */
+      retry?: string;
+    }
   | { s: "done"; outcomes: SaveOutcome[] };
 
 export function EntryScreen({
@@ -93,73 +111,107 @@ export function EntryScreen({
       entryIndex: null,
     });
 
-  /** The capture that could not be read, so "Try again" can send it once more. */
-  const [retry, setRetry] = useState<{ capture: Capture; body: Record<string, unknown> } | null>(null);
+  const outbox = useOutbox();
+  const captureItem = (id: string | null) => outbox.find((i): i is CaptureItem => i.type === "capture" && i.id === id);
 
-  /** Send a capture for reading; on any failure drop into the form with what was captured. */
-  const read = useCallback(
-    async (capture: Capture, body: Record<string, unknown>) => {
-      setStep({ s: "busy", label: capture.inputMethod === "voice" ? t.e.readingVoice : t.e.reading });
-      setError(null);
-      setRetry(null);
-      let result: ExtractionResult;
-      try {
-        const r = await postJson<{ result: ExtractionResult }>("/api/extract", { captureId: capture.captureId, kind: extractionKind(kind), inputMethod: capture.inputMethod, defaultDate: day, ...body });
-        if (!r.ok) throw new Error(r.code);
-        result = r.result;
-      } catch (e) {
-        if (e instanceof NetworkError) {
-          await queueCapture(capture, body);
-          return;
-        }
-        setError(t.e.readFailed);
-        setRetry({ capture, body });
-        setStep({
-          s: "form",
-          initial: emptyForm(startDate),
-          source: { entryCaptureId: `${capture.captureId}-0`, captureId: capture.captureId, inputMethod: capture.inputMethod, sourceAttachmentId: capture.attachmentId, sourceText: (body.text as string) ?? null },
-          issues: [],
-          back: null,
-          entryIndex: null,
-        });
-        return;
-      }
-      if (!result.ok) {
-        setError(readFailedText(t, result.reason, result.message));
-        setRetry({ capture, body });
-        setStep({
-          s: "form",
-          initial: { ...emptyForm(startDate), notes: "" },
-          source: { entryCaptureId: `${capture.captureId}-0`, captureId: capture.captureId, inputMethod: capture.inputMethod, sourceAttachmentId: capture.attachmentId, sourceText: result.draft.sourceText },
-          issues: [],
-          back: null,
-          entryIndex: null,
-        });
-        return;
-      }
-      setStep({ s: "review", capture, result, status: result.entries.map(() => ({ state: "open" })) });
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, t, today, day],
-  );
-
-  /** No internet: keep the capture on the phone; it is read when back online and waits in the Inbox. */
-  async function queueCapture(capture: Capture, body: Record<string, unknown>, blob?: Blob, blobKind?: "slip_photo" | "voice_note") {
-    await queue({
-      id: capture.captureId,
+  /**
+   * Keep a capture on the phone and have it read from there. The outbox sends it
+   * now, or when there is signal; it survives closing the app, and waits in the
+   * Inbox if the person goes on with something else.
+   */
+  const store = (c: { captureId: string; inputMethod: Capture["inputMethod"]; blob?: Blob; text?: string; audioSeconds?: number }) =>
+    queue({
+      ...c,
+      id: c.captureId,
       type: "capture",
       kind,
-      captureId: capture.captureId,
-      inputMethod: capture.inputMethod,
-      attachmentId: capture.attachmentId ?? undefined,
-      blob: capture.attachmentId ? undefined : blob,
-      blobKind: blobKind ?? (capture.inputMethod === "photo" ? "slip_photo" : capture.inputMethod === "voice" ? "voice_note" : undefined),
-      text: body.text as string | undefined,
-      audioSeconds: body.audioSeconds as number | undefined,
+      blobKind: c.inputMethod === "photo" ? "slip_photo" : c.inputMethod === "voice" ? "voice_note" : undefined,
       defaultDate: day,
       state: "queued",
     });
-    setStep({ s: "queuedCapture" });
+
+  /** The capture this screen is waiting for; null once the person has moved on. */
+  const waitingFor = useRef<string | null>(null);
+
+  /** Show a capture: its reading if there is one, else wait for it (the person can leave at any time). */
+  async function openCapture(captureId: string): Promise<void> {
+    waitingFor.current = captureId;
+    setError(null);
+    setStep({ s: "reading", captureId });
+    const item = await settled(captureId);
+    if (waitingFor.current !== captureId) return;
+    waitingFor.current = null;
+    if (!item) return setStep({ s: "capture" });
+    const result = item.result;
+    // Read by an older version of the app, which didn't keep the reading: fetch it (already stored on the server).
+    if (item.state === "read" && !result) {
+      await readAgain(captureId);
+      return openCapture(captureId);
+    }
+    if (result?.ok) {
+      // Nothing in it to save, so nothing to keep in the Inbox.
+      if (!result.entries.length) void outboxRemove(captureId);
+      return setStep(reviewOf(item, result));
+    }
+    setError(result ? readFailedText(t, result.reason, result.message) : (t.err[item.error ?? ""] ?? t.e.readFailed));
+    setStep({
+      s: "form",
+      initial: emptyForm(startDate),
+      source: typedSource(item, result?.draft.sourceText ?? item.text ?? null),
+      issues: [],
+      back: null,
+      entryIndex: null,
+      retry: captureId,
+    });
+  }
+
+  async function retryReading(captureId: string) {
+    await readAgain(captureId);
+    await openCapture(captureId);
+  }
+
+  /** Leave a capture being read to finish on its own. */
+  function moveOn(next: Step) {
+    waitingFor.current = null;
+    setError(null);
+    setStep(next);
+  }
+
+  /** Fill the form by hand while the capture is still being read. */
+  function typeInstead(captureId: string) {
+    const item = captureItem(captureId);
+    if (!item) return;
+    moveOn({ s: "form", initial: emptyForm(startDate), source: typedSource(item, item.text ?? null), issues: [], back: { s: "reading", captureId }, entryIndex: null });
+  }
+
+  /** Back out of the form to where it was opened from. */
+  function backTo(step: Step | null) {
+    if (step?.s === "reading") return void openCapture(step.captureId);
+    moveOn(step ?? { s: "capture" });
+  }
+
+  /** Everything on this capture is saved or skipped: take it out of the Inbox, with anything left typed for it. */
+  function finish(outcomes: SaveOutcome[], captureId: string | null) {
+    if (captureId) {
+      void outboxRemove(captureId);
+      dropDraftsOf(captureId);
+    }
+    setStep({ s: "done", outcomes });
+  }
+
+  /** Unsaved typing from earlier, offered where a new entry starts. */
+  const drafts = useDrafts(kind);
+
+  async function continueDraft(d: TypedDraft) {
+    const form: Extract<Step, { s: "form" }> = { s: "form", initial: restoreForm(d), source: d.source, issues: [], back: { s: "capture" }, entryIndex: null, restored: true };
+    const item = d.source.captureId ? await outboxGet(d.source.captureId) : undefined;
+    if (item?.type === "capture" && item.result?.ok) {
+      // One of the entries of a capture still in the Inbox: go on with the others after it.
+      const review = reviewOf(item, item.result);
+      const i = Number(d.id.slice(item.captureId.length + 1));
+      if (review.status[i]?.state === "open") return moveOn({ ...form, back: review, entryIndex: i });
+    }
+    moveOn(form);
   }
 
   // Opened from the Inbox: show a capture that was read after coming back online, or fix a queued entry.
@@ -169,7 +221,7 @@ export function EntryScreen({
       const item = await outboxGet((resume ?? fix)!);
       if (!item) return;
       if (item.type === "capture") {
-        await read({ captureId: item.captureId, inputMethod: item.inputMethod, attachmentId: item.attachmentId ?? null }, { text: item.text, defaultDate: item.defaultDate });
+        await openCapture(item.id);
       } else {
         const b = item.body as ReturnType<typeof payload>;
         setStep({
@@ -183,7 +235,7 @@ export function EntryScreen({
             transport: b.transport ?? "",
             lrNumber: b.lrNumber ?? "",
             notes: b.notes ?? "",
-            lines: b.lines.map((l, i) => ({ key: `fix${i}`, itemId: l.itemId, mention: null, candidates: [], quantity: l.quantity, unitSaid: null })),
+            lines: b.lines.map((l, i) => ({ key: `fix${i}`, itemId: l.itemId, mention: null, candidates: [], quantity: l.quantity, unitSaid: null, unit: l.unit })),
           },
           source: { entryCaptureId: b.entryCaptureId, captureId: b.captureId, inputMethod: b.inputMethod, sourceAttachmentId: b.sourceAttachmentId, sourceText: b.sourceText },
           issues: [],
@@ -196,62 +248,37 @@ export function EntryScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Shared from WhatsApp: read the voice note / photo / message straight away.
-  useEffect(() => {
-    if (!shared) return;
-    void (async () => {
-      const item = await readShared(shared);
-      if (!item) return;
-      await clearShared(shared);
-      if (item.files.length) await onImportMany(item.files);
-      else if (item.text.trim()) await read({ captureId: newId(), inputMethod: "text", attachmentId: null }, { text: item.text.trim() });
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Finished with an Inbox item: drop it from the phone.
-  useEffect(() => {
-    if (step.s === "done" && (resume || fix)) void outboxRemove((resume ?? fix)!);
-  }, [step.s, resume, fix]);
-
-  async function onPhoto(file: File) {
-    const captureId = newId();
-    setStep({ s: "busy", label: t.e.uploading });
-    const blob = await compressImage(file).catch(() => file);
+  /** Keep it on the phone, then show it being read. */
+  async function capture(c: Parameters<typeof store>[0]) {
     try {
-      const attachmentId = await upload(captureId, "slip_photo", blob);
-      await read({ captureId, inputMethod: "photo", attachmentId }, { imageAttachmentId: attachmentId });
-    } catch (e) {
-      if (e instanceof NetworkError) return queueCapture({ captureId, inputMethod: "photo", attachmentId: null }, {}, blob, "slip_photo");
+      await store(c);
+    } catch {
+      // The phone's storage is full or blocked.
       setError(t.err.UNKNOWN);
-      setStep({ s: "capture" });
+      return setStep({ s: "capture" });
     }
+    await openCapture(c.captureId);
   }
 
-  const onVoice = useCallback(
-    async (recorded: Blob, recordedSeconds: number) => {
-      const captureId = newId();
-      setStep({ s: "busy", label: t.e.uploading });
-      let blob = recorded;
-      let seconds = recordedSeconds;
-      try {
-        ({ blob, seconds } = await voiceForUpload(recorded, recordedSeconds));
-      } catch {
-        setError(t.err.VOICE_TOO_LONG);
-        return setStep({ s: "capture" });
-      }
-      try {
-        const attachmentId = await upload(captureId, "voice_note", blob);
-        await read({ captureId, inputMethod: "voice", attachmentId }, { audioAttachmentId: attachmentId, audioSeconds: seconds });
-      } catch (e) {
-        if (e instanceof NetworkError) return queueCapture({ captureId, inputMethod: "voice", attachmentId: null }, { audioSeconds: seconds }, blob, "voice_note");
-        setError(t.err.UNKNOWN);
-        setStep({ s: "capture" });
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [read, t],
-  );
+  const onText = (typed: string) => capture({ captureId: newId(), inputMethod: "text", text: typed });
+
+  async function onPhoto(file: File) {
+    setStep({ s: "busy", label: t.e.reading });
+    const blob = await compressImage(file).catch(() => file);
+    await capture({ captureId: newId(), inputMethod: "photo", blob });
+  }
+
+  async function onVoice(recorded: Blob, recordedSeconds: number) {
+    setStep({ s: "busy", label: t.e.readingVoice });
+    let ready: { blob: Blob; seconds: number };
+    try {
+      ready = await voiceForUpload(recorded, recordedSeconds);
+    } catch {
+      setError(t.err.VOICE_TOO_LONG);
+      return setStep({ s: "capture" });
+    }
+    await capture({ captureId: newId(), inputMethod: "voice", blob: ready.blob, audioSeconds: ready.seconds });
+  }
 
   /** A photo or voice note saved from WhatsApp (or anywhere on the phone). */
   async function onImport(file: File) {
@@ -269,29 +296,25 @@ export function EntryScreen({
   }
 
   /**
-   * Several photos: each is its own slip. All are uploaded and read in the
-   * background, one after another, while the first one is checked; moving to
-   * the next photo then just shows its (already stored) reading.
+   * Several photos: each is its own slip. All are kept on the phone and read
+   * one after another while the first one is checked; moving to the next photo
+   * then just shows its reading.
    */
   function startPhotoBatch(files: File[]) {
-    let prev: Promise<unknown> = Promise.resolve();
-    const list: BatchPhoto[] = files.map((f) => {
+    let prev: Promise<void> = Promise.resolve();
+    batch.current = files.map((f) => {
       const captureId = newId();
-      const blob = compressImage(f).catch(() => f as Blob);
-      const ready = prev.then(async (): Promise<BatchReady> => {
-        try {
-          const b = await blob;
-          const attachmentId = await upload(captureId, "slip_photo", b);
-          await postJson("/api/extract", { captureId, kind: extractionKind(kind), inputMethod: "photo", imageAttachmentId: attachmentId, defaultDate: day });
-          return { attachmentId };
-        } catch (e) {
-          return { error: e instanceof NetworkError ? "network" : "other" };
-        }
-      });
-      prev = ready;
-      return { captureId, blob, ready };
+      const before = prev;
+      const stored = (async () => {
+        await before.catch(() => {});
+        const blob = await compressImage(f).catch(() => f as Blob);
+        await store({ captureId, inputMethod: "photo", blob });
+      })();
+      // showPhoto reports it; this only keeps an unopened one from being an unhandled error.
+      stored.catch(() => {});
+      prev = stored;
+      return { captureId, stored };
     });
-    batch.current = list;
     void showPhoto(0);
   }
 
@@ -303,13 +326,44 @@ export function EntryScreen({
       return;
     }
     setPhotoPos({ i, total: batch.current!.length });
-    setError(null);
-    setStep({ s: "busy", label: `${t.e.reading} (${t.e.photoOf} ${i + 1}/${batch.current!.length})` });
-    const r = await p.ready;
-    if ("attachmentId" in r) return read({ captureId: p.captureId, inputMethod: "photo", attachmentId: r.attachmentId }, { imageAttachmentId: r.attachmentId });
-    if (r.error === "network") return queueCapture({ captureId: p.captureId, inputMethod: "photo", attachmentId: null }, {}, await p.blob, "slip_photo");
-    setError(t.err.UNKNOWN);
-    setStep({ s: "capture" });
+    moveOn({ s: "busy", label: t.e.reading });
+    try {
+      await p.stored;
+    } catch {
+      setError(t.err.UNKNOWN);
+      return setStep({ s: "capture" });
+    }
+    await openCapture(p.captureId);
+  }
+
+  /** "Skip this photo": it isn't wanted, so it doesn't stay in the Inbox. */
+  function skipPhoto(next: number) {
+    const id = photoPos && batch.current?.[photoPos.i]?.captureId;
+    if (id) {
+      void outboxRemove(id);
+      dropDraftsOf(id);
+    }
+    void showPhoto(next);
+  }
+
+  // Shared from WhatsApp: read the voice note / photo / message straight away.
+  useEffect(() => {
+    if (!shared) return;
+    void (async () => {
+      const item = await readShared(shared);
+      if (!item) return;
+      await clearShared(shared);
+      if (item.files.length) await onImportMany(item.files);
+      else if (item.text.trim()) await onText(item.text.trim());
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function startAnother() {
+    setText("");
+    batch.current = null;
+    setPhotoPos(null);
+    moveOn({ s: "capture" });
   }
 
   const nextPhoto = photoPos && photoPos.i + 1 < photoPos.total ? photoPos.i + 1 : null;
@@ -319,8 +373,8 @@ export function EntryScreen({
         <Icon name="image" size={20} />
         {t.e.photoOf} {photoPos.i + 1}/{photoPos.total}
       </span>
-      {nextPhoto !== null && step.s !== "done" && step.s !== "queuedCapture" && (
-        <Button variant="ghost" size="md" trailingIcon="arrowRight" onClick={() => showPhoto(nextPhoto)}>
+      {nextPhoto !== null && step.s !== "done" && step.s !== "reading" && (
+        <Button variant="ghost" size="md" trailingIcon="arrowRight" onClick={() => skipPhoto(nextPhoto)}>
           {t.e.skipPhoto}
         </Button>
       )}
@@ -332,7 +386,7 @@ export function EntryScreen({
     </Button>
   );
 
-  function sourceFor(capture: Capture, result: Extract<ExtractionResult, { ok: true }>, i: number): EntrySource {
+  function sourceFor(capture: Capture, result: ReadOk, i: number): EntrySource {
     return {
       entryCaptureId: `${capture.captureId}-${i}`,
       captureId: capture.captureId,
@@ -343,13 +397,33 @@ export function EntryScreen({
     };
   }
 
-  function finishIfDone(status: EntryStatus[]) {
+  /** Moves on once every entry on the capture is dealt with; until then remembers which ones are. */
+  function finishIfDone(review: ReviewStep, status: EntryStatus[]) {
     if (status.every((x) => x.state !== "open")) {
-      setStep({ s: "done", outcomes: status.flatMap((x) => (x.state === "saved" ? [x.outcome] : [])) });
+      finish(status.flatMap((x) => (x.state === "saved" && x.outcome ? [x.outcome] : [])), review.capture.captureId);
       return true;
     }
+    void outboxUpdate(review.capture.captureId, { closed: Object.fromEntries(status.flatMap((x, i) => (x.state === "open" ? [] : [[i, x.state]]))) });
     return false;
   }
+
+  /** An entry saved from the plain form. If it came from a capture with other entries on it, those stay in the Inbox. */
+  function finishTyped(outcome: SaveOutcome, from: EntrySource) {
+    const item = captureItem(from.captureId);
+    const i = item ? Number(from.entryCaptureId.slice(item.captureId.length + 1)) : -1;
+    if (item?.result?.ok && item.result.entries[i]) {
+      const review = reviewOf(item, item.result);
+      const status = review.status.map((x, j): EntryStatus => (j === i ? { state: "saved", outcome } : x));
+      if (!finishIfDone(review, status)) setStep({ s: "done", outcomes: [outcome] });
+      return;
+    }
+    finish([outcome], from.captureId);
+  }
+
+  // The photo may finish uploading while the form is being typed: save the entry with it.
+  const formSource = step.s === "form" ? step.source : null;
+  const uploaded = captureItem(formSource?.captureId ?? null)?.attachmentId;
+  const source = useMemo(() => (formSource && !formSource.sourceAttachmentId && uploaded ? { ...formSource, sourceAttachmentId: uploaded } : formSource), [formSource, uploaded]);
 
   // ---------------------------------------------------------------- render
 
@@ -357,7 +431,17 @@ export function EntryScreen({
   // Entering for a past day (from History): say which day in the title.
   const title = day ? `${baseTitle} · ${formatDay(day)}` : baseTitle;
 
-  if (step.s === "form") {
+  const draftCards = drafts.length > 0 && (
+    <div className="mb-5 space-y-3">
+      {drafts.map((d) => (
+        <DraftCard key={d.id} t={t} draft={d} catalog={catalog} onContinue={() => continueDraft(d)} />
+      ))}
+    </div>
+  );
+
+  if (step.s === "form" && source) {
+    // Typing while the photo or voice note is still being read (not when correcting what was read).
+    const alongside = step.entryIndex === null && !step.retry ? captureItem(source.captureId) : undefined;
     return (
       <Shell t={t} title={title} back={day ? `/history?date=${day}` : isStock(kind) ? "/stock" : "/"}>
         {photoBar}
@@ -366,20 +450,39 @@ export function EntryScreen({
             <Notice tone="warn" role="alert">
               {error}
             </Notice>
-            {retry && (
-              <Button variant="secondary" block icon="undo" onClick={() => read(retry.capture, retry.body)}>
+            {step.retry && (
+              <Button variant="secondary" block icon="undo" onClick={() => retryReading(step.retry!)}>
                 {t.e.tryAgain}
               </Button>
             )}
           </div>
         )}
+        {alongside?.state === "queued" && (
+          <div className="mb-4">
+            <Notice tone="info" role="status">
+              {t.e.stillReading}
+            </Notice>
+          </div>
+        )}
+        {alongside?.state === "read" && alongside.result?.ok && (
+          <div className="mb-4 space-y-2">
+            <Notice tone="info" role="status">
+              {t.e.readReady}
+            </Notice>
+            <Button variant="secondary" block icon="arrowRight" onClick={() => openCapture(alongside.id)}>
+              {t.e.showRead}
+            </Button>
+          </div>
+        )}
+        {/* Opened already filled in (a dispatch from an order): an earlier unsaved one is offered above it. */}
+        {prefill && step.initial === prefill && draftCards}
         {step.back?.s === "review" && step.entryIndex !== null && step.back.result.entries.length > 1 && (
           <p className="mb-3 text-sm font-semibold text-ink-subtle">
             {t.e.entryOf} {step.entryIndex + 1}/{step.back.result.entries.length}
           </p>
         )}
         <EntryForm
-          key={`${step.source.entryCaptureId}`}
+          key={step.source.entryCaptureId}
           kind={kind}
           t={t}
           today={today}
@@ -387,18 +490,18 @@ export function EntryScreen({
           addParty={addParty}
           addItem={addItem}
           initial={step.initial}
-          source={step.source}
+          source={source}
+          restored={step.restored}
           issues={step.issues}
           onCancel={() => {
-            setError(null);
-            setStep(step.back ?? { s: "capture" });
+            backTo(step.back);
           }}
           onSaved={(outcome) => {
             setError(null);
             const back = step.back;
             if (back?.s === "review" && step.entryIndex !== null) {
               const status = back.status.map((x, i) => (i === step.entryIndex ? ({ state: "saved", outcome } as const) : x));
-              if (finishIfDone(status)) return;
+              if (finishIfDone(back, status)) return;
               const reviewed = { ...back, status };
               // Jump straight to the next entry that still needs a fix; entries that are ready wait on the list for one-tap Confirm.
               const n = status.length;
@@ -407,7 +510,9 @@ export function EntryScreen({
               const e = back.result.entries[next];
               setStep({ s: "form", initial: formFromDraft(e.draft), source: sourceFor(back.capture, back.result, next), issues: e.issues, back: reviewed, entryIndex: next });
             } else {
-              setStep({ s: "done", outcomes: [outcome] });
+              // Fixing an entry the server had refused: it is in now. (Kept on the phone again, it has the same id.)
+              if (!("queued" in outcome)) void outboxRemove(source.entryCaptureId);
+              finishTyped(outcome, source);
             }
           }}
         />
@@ -432,25 +537,25 @@ export function EntryScreen({
           </div>
         )}
 
-      {step.s === "queuedCapture" && (
-        <div className="space-y-4 py-6 text-center">
-          <span className="mx-auto flex size-20 items-center justify-center rounded-full bg-status-pending-bg text-status-pending">
-            <Icon name="inbox" size={40} />
-          </span>
-          <p className="text-lg">{t.e.queuedCapture}</p>
+      {step.s === "reading" && (
+        <ReadingPanel t={t} item={captureItem(step.captureId)} online={online}>
+          <Button variant="secondary" size="lg" block icon="edit" onClick={() => typeInstead(step.captureId)}>
+            {t.e.fillForm}
+          </Button>
           {nextPhotoButton}
-          <div className="grid grid-cols-2 gap-3 pt-2">
-            <Button variant="primary" size="lg" icon="plus" onClick={() => setStep({ s: "capture" })}>
+          <div className="grid grid-cols-2 gap-3">
+            <Button variant="primary" size="lg" icon="plus" onClick={startAnother}>
               {t.e.another}
             </Button>
             <ButtonLink href="/" variant="secondary" size="lg" icon="home">
               {t.e.home}
             </ButtonLink>
           </div>
-        </div>
+        </ReadingPanel>
       )}
 
       {step.s === "capture" && nextPhotoButton && <div className="mb-4">{nextPhotoButton}</div>}
+      {step.s === "capture" && draftCards}
       {step.s === "capture" && <CapturePanel t={t} onPhoto={onPhoto} onVoice={onVoice} onImport={onImportMany} onType={() => setStep({ s: "typing" })} />}
 
       {step.s === "typing" && (
@@ -462,10 +567,7 @@ export function EntryScreen({
             block
             icon="arrowRight"
             disabled={!text.trim()}
-            onClick={() => {
-              const captureId = newId();
-              read({ captureId, inputMethod: "text", attachmentId: null }, { text: text.trim() });
-            }}
+            onClick={() => onText(text.trim())}
           >
             {t.e.readIt}
           </Button>
@@ -510,8 +612,9 @@ export function EntryScreen({
                   title={title}
                   onEdit={() => setStep({ s: "form", initial: formFromDraft(entry.draft), source: sourceFor(step.capture, step.result, i), issues: entry.issues, back: step, entryIndex: i })}
                   onDone={(st) => {
+                    dropDraft(`${step.capture.captureId}-${i}`);
                     const status = step.status.map((x, j) => (j === i ? st : x));
-                    if (!finishIfDone(status)) setStep({ ...step, status });
+                    if (!finishIfDone(step, status)) setStep({ ...step, status });
                   }}
                 />
               ))}
@@ -564,12 +667,7 @@ export function EntryScreen({
               variant="primary"
               size="lg"
               icon="plus"
-              onClick={() => {
-                setText("");
-                batch.current = null;
-                setPhotoPos(null);
-                setStep({ s: "capture" });
-              }}
+              onClick={startAnother}
             >
               {t.e.another}
             </Button>
@@ -590,6 +688,52 @@ function Shell({ t, title, children, back = "/" }: { t: Messages; title: string;
       <TaskHeader title={title} back={back} backLabel={t.ui.back} />
       <main className="mx-auto w-full max-w-lg flex-1 px-4 pt-5">{children}</main>
     </>
+  );
+}
+
+/** A read capture as the list to check, with what was already dealt with earlier. */
+function reviewOf(item: CaptureItem, result: ReadOk): ReviewStep {
+  return {
+    s: "review",
+    capture: { captureId: item.captureId, inputMethod: item.inputMethod, attachmentId: item.attachmentId ?? null },
+    result,
+    status: result.entries.map((_, i) => {
+      const closed = item.closed?.[i];
+      return closed === "saved" ? { state: "saved", outcome: null } : closed === "skipped" ? { state: "skipped" } : { state: "open" };
+    }),
+  };
+}
+
+/** For an entry typed by hand from a capture. Same id as its first reading, so the two can't both be saved. */
+function typedSource(item: CaptureItem, sourceText: string | null): EntrySource {
+  return { entryCaptureId: `${item.captureId}-0`, captureId: item.captureId, inputMethod: item.inputMethod, sourceAttachmentId: item.attachmentId ?? null, sourceText };
+}
+
+/** A capture being sent and read, or waiting for signal, with ways to carry on meanwhile. */
+function ReadingPanel({ t, item, online, children }: { t: Messages; item: CaptureItem | undefined; online: boolean; children: React.ReactNode }) {
+  // No signal, or the last try failed: don't pretend it is being read.
+  const parked = !online || !!item?.stalled || !!item?.tries;
+  const label = item?.blob && !item.attachmentId ? t.e.uploading : item?.inputMethod === "voice" ? t.e.readingVoice : t.e.reading;
+  return (
+    <div className="space-y-4 py-6">
+      <div className="flex flex-col items-center gap-4 text-center" role="status" aria-live="polite">
+        {parked ? (
+          <>
+            <span className="flex size-20 items-center justify-center rounded-full bg-status-pending-bg text-status-pending">
+              <Icon name="inbox" size={40} />
+            </span>
+            <p className="text-lg">{t.e.queuedCapture}</p>
+          </>
+        ) : (
+          <>
+            <div className="size-14 animate-spin rounded-full border-4 border-line border-t-brand" aria-hidden />
+            <p className="text-lg">{label}</p>
+            <p className="text-ink-muted">{t.e.readingKeepGoing}</p>
+          </>
+        )}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -753,8 +897,8 @@ function ReviewCard({
       <div className="flex min-h-14 items-center justify-between gap-3 rounded-card bg-sunken p-4 text-ink-muted">
         <span className="break-words">{isStock(kind) ? title : (partyName ?? d.party.mention ?? "?")}</span>
         <span className={`flex shrink-0 items-center gap-1.5 font-semibold ${status.state === "saved" ? "text-status-fulfilled" : ""}`}>
-          {status.state === "saved" && <Icon name={"queued" in status.outcome ? "inbox" : "checkCircle"} size={20} />}
-          {status.state === "saved" ? ("queued" in status.outcome ? t.e.queuedShort : t.e.saved) : t.e.skipped}
+          {status.state === "saved" && <Icon name={status.outcome && "queued" in status.outcome ? "inbox" : "checkCircle"} size={20} />}
+          {status.state === "saved" ? (status.outcome && "queued" in status.outcome ? t.e.queuedShort : t.e.saved) : t.e.skipped}
         </span>
       </div>
     );
@@ -874,9 +1018,8 @@ function UnmatchedHint({ t, partyId, itemIds, onEdit }: { t: Messages; partyId: 
   useEffect(() => {
     if (!partyId || !key) return;
     const qs = new URLSearchParams([["partyId", partyId], ...key.split(",").map((id) => ["itemId", id])]);
-    fetch(`/api/unmatched?${qs}`)
-      .then((r) => r.json())
-      .then((r) => r.ok && r.unmatched.length && setN({ qty: r.unmatched.reduce((s: number, u: { quantity: number }) => s + u.quantity, 0) }))
+    getJson<{ unmatched: { quantity: number }[] }>(`/api/unmatched?${qs}`)
+      .then((r) => r.ok && r.unmatched.length && setN({ qty: r.unmatched.reduce((s, u) => s + u.quantity, 0) }))
       .catch(() => {});
   }, [partyId, key]);
   if (!n) return null;
