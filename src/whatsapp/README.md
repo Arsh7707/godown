@@ -1,0 +1,153 @@
+# WhatsApp group agent
+
+An assistant in each firm's WhatsApp group. Staff post orders and dispatches
+as they do today: Hinglish/Hindi text, voice notes, photos of paper slips. The
+agent reads them into **drafts in the app's Inbox**. Nothing is saved until a
+person approves. On approval it posts **one** short confirmation with the new
+pending balance. It also answers "kitna pending hai Sharma ka?" from the
+ledger, and stays quiet otherwise.
+
+One WhatsApp Business number serves every firm. Each firm has its own group,
+created through Meta's Groups API, and the group id is the only way a message
+finds its firm.
+
+## How a message flows
+
+```
+Meta ──POST /api/whatsapp/webhook──► signature check (X-Hub-Signature-256) ─✗─► 401, not stored
+                                     │
+                                     ▼
+                           whatsapp_webhooks (body as received, append-only)
+                           whatsapp_events  (one per message/status/group change;
+                                             unique message id = duplicates dropped)
+                                     │  200 to Meta now; the rest runs after (next/server after())
+                                     ▼
+process.ts   group id → firm (unknown group: kept, "unrouted", nothing else)
+             sender phone → member (users table) (stranger: "unknown sender" draft, never read)
+             reply quoting a draft + whole reply is "ok/theek hai/👍"   → approve (owner/supervisor)
+             reply starting "nahi/galat/❌"                              → reject, silently
+             reply to "which party?"                                   → answer for the pick
+             obvious chatter ("gm", "🙏", "ok")                         → nothing, no AI call
+             photo / voice → downloaded via Meta, kept as attachments, voice transcribed (Sarvam)
+             classify.ts (Claude: Haiku for text, Sonnet for photos)
+                order / dispatch  → extraction pipeline (same as the app) → whatsapp_drafts
+                pending question  → answer.ts (read-only ledger) → one reply
+                unclear           → "needs review" draft
+                chatter           → nothing
+             failure → retry 1 min, 5 min, 30 min, 2 h, 12 h → "needs manual entry" draft with the original
+                                     │
+                                     ▼
+Inbox  "From the WhatsApp group": Review opens the existing review screen (?wa=<draft>)
+       → Save goes through /api/orders or /api/dispatches → saveEntryWith(channel "whatsapp")
+       → draft approved / edited, audit_log "whatsapp.approve" → outbound.ts → one group message
+```
+
+Approval in the group and in the app run the **same save** (`src/entries/save-core.ts`
+`saveEntryWith`) under the same entry id (`wa-<draft id>-0`). An entry approved
+in both places is saved once.
+
+| File | What |
+|---|---|
+| `signature.ts` | HMAC-SHA256 check of the raw body |
+| `webhook.ts` | Meta's webhook JSON → events; group message fields |
+| `ingest.ts` | Store body, one event per item, dedupe |
+| `process.ts` | The agent: routing, replies, media, classify, read, retry/backoff |
+| `classify.ts` | Order / dispatch / pending question / chatter / unclear |
+| `decide.ts` | What counts as an approval or rejection reply; the free chatter filter |
+| `drafts.ts` | Drafts, per-field confidence, approve / reject / expire, billing hook |
+| `answer.ts` | Pending answers and the "which party?" question |
+| `outbound.ts` | One message per cause, bursts sent as one, delivery status |
+| `texts.ts` | Everything the agent says (Hindi / English) |
+| `meta.ts` | `MetaApi`: `LiveMeta` (Graph API) and `SimulatorMeta` |
+| `simulator.ts` | Meta-shaped webhook bodies; fixture loading |
+| `fake-ai.ts` | Fixture reader standing in for Claude/Sarvam (tests, simulator) |
+| `admin.ts` | Cross-firm admin view, linking a group to a firm |
+| `runtime.ts` | Wiring to the app's database, storage, AI and cost book (server only) |
+
+## Rules it keeps
+
+- **Nothing written without a person.** Only an owner, or staff marked
+  supervisor, can approve by reply. The whole reply must be an approval, and
+  it must quote the message that has the draft. A stray "ok" approves nothing.
+  A draft with a party or item still to pick can only be approved in the app;
+  the agent says so once.
+- **Quiet.** One confirmation per approved entry, sent together when several
+  are approved at once. One answer per question. Nothing when a draft is
+  made, rejected or expires. Plain words, never ids or error codes.
+- **Never lose a message.** Every signed body is kept unchanged (a trigger
+  stops updates and deletes). Every message ends as a draft, an answer, or
+  "chatter" in the events table, with its outcome. Failures retry and then
+  wait in the Inbox to be typed in, with the photo or voice note attached.
+- **Firms never mix.** Group → firm decides everything. A member of firm A
+  posting in firm B's group is a stranger there. Drafts, answers and
+  approvals are all scoped to the group's firm.
+- **Learns names the app's way.** Exact names and extra names match; anything
+  else is a suggestion or a "new party / item?" for a person to confirm in the
+  review screen. Picks are learned as extra names, as in the app.
+
+## Settings
+
+See `.env.example`: `WHATSAPP_MODE`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_API_VERSION`,
+`WHATSAPP_FAKE_AI`, `PLATFORM_ADMIN_PHONES`. Real reading also uses
+`ANTHROPIC_API_KEY` and `SARVAM_API_KEY`, like the app.
+
+## Simulator (no Meta, no keys)
+
+1. Set `PLATFORM_ADMIN_PHONES` to your login phone and leave `WHATSAPP_MODE` unset.
+   `WHATSAPP_FAKE_AI=1` keeps it free even with an Anthropic key.
+2. `npm run dev`, log in as that owner, open **/admin/whatsapp**.
+3. Pick the firm. The first message makes its simulated group. Tap a fixture:
+   text order, voice order, photo order, dispatch, pending question,
+   chatter, duplicate delivery, bad signature, unknown group, unauthorized
+   approver, approve by reply, new party, partial dispatch. Or type your own
+   message, as any member, optionally replying to one.
+4. The chat shows what the agent saw and said. Drafts appear in that firm's
+   **Inbox**, and Review → Confirm saves them like any entry.
+
+Fixtures live in `fixtures/whatsapp/*.json`; media in `fixtures/whatsapp/media`,
+each with a `.txt` of its words for the fake reader. The simulator signs every
+body with the app secret and posts it through the same webhook code as Meta.
+
+Tests: `tests/whatsapp.test.ts` (unit, PGlite) and `e2e/whatsapp.spec.ts` (browser).
+
+## Going live: manual steps (Meta), not code
+
+None of this can be done from the code. Each step is done by a person in
+Meta's Business tools.
+
+- [ ] **Meta Business portfolio** for the business (business.facebook.com).
+- [ ] **Business verification**: legal name, address, documents. It takes days.
+- [ ] **A dedicated phone number** for the Cloud API, not used in the WhatsApp
+      app and not a Coexistence number. It must not be any owner's personal
+      number. It will be the number in every group.
+- [ ] **Display name** approved by Meta (shown in the groups).
+- [ ] **Two-step verification PIN** set on the number.
+- [ ] **System user + permanent access token** with `whatsapp_business_messaging`
+      and `whatsapp_business_management` → `WHATSAPP_ACCESS_TOKEN`; the number's id →
+      `WHATSAPP_PHONE_NUMBER_ID`; the app secret → `WHATSAPP_APP_SECRET`.
+- [ ] **Webhook**: callback `https://<app>/api/whatsapp/webhook`, verify token =
+      `WHATSAPP_VERIFY_TOKEN`. Subscribe to the fields `messages`,
+      `group_lifecycle_update`, `group_participants_update`,
+      `group_settings_update`, `group_status_update`.
+- [ ] **Official Business Account (OBA)**: Groups API needs it. Meta requires
+      the number to be on the platform with a good record first (about **30
+      days**). Start the clock as early as possible.
+- [ ] **Create each firm's group**: /admin/whatsapp → firm → *Create group*.
+      Meta confirms by webhook (`group_create`), which fills in the group id and
+      invite link. Groups hold at most **8 participants including the business
+      number**.
+- [ ] **Invite the firm**: send the invite link to the owner. Members join by
+      the link. Each member's phone must be a member of that firm in the app
+      (Settings → people) for the agent to read their messages.
+- [ ] Set `WHATSAPP_MODE=live` and deploy.
+
+Group messages are billed per delivered member (see Meta's group pricing). The
+agent's quiet rules and merged bursts exist for that reason.
+
+## Not built here
+
+Billing (a dispatch approval calls the empty `onDispatchApproved` hook in
+`drafts.ts`), payments, 1:1 chats (stored, marked "not a group"), proactive
+reminders (the outbound queue is the seam), and any change to entry screens
+beyond opening a draft.

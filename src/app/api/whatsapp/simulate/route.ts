@@ -78,6 +78,6 @@ export async function POST(req: Request) {
       const res = await receiveWebhook(raw, sig, { inline: true });
       results.push({ status: res.status, body: await res.json().catch(() => null) });
     }
-    return json({ ok: true, results });
+    return json({ ok: true, ids, results });
   });
 }

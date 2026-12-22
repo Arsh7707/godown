@@ -19,6 +19,10 @@ Claude API (reading slips, messages, voice transcripts) · Sarvam AI
   unit (FIFO). Units (pcs, nag, dabba, bora, thaan) are saved as said, never converted.
 - Every table carries `company_id` (multi-company from day one). All dates are Asia/Kolkata.
 
+## WhatsApp group agent
+
+Orders, dispatches and pending questions straight from each firm's WhatsApp group, approved in the Inbox: see [src/whatsapp/README.md](src/whatsapp/README.md). It runs with no Meta account in simulator mode.
+
 ## Run locally
 
 ```bash
