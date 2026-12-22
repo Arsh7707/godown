@@ -666,3 +666,172 @@ export const billCounters = pgTable(
   },
   (t) => [uniqueIndex("bill_counters_uq").on(t.companyId, t.kind, t.fy)],
 );
+
+// ---------------------------------------------------------------- WhatsApp group agent
+//
+// One WhatsApp Business number serves many firms; each firm has its own group,
+// created through Meta's Groups API. Every webhook body is kept as it came
+// (append-only), each message in it is processed once (unique message id), and
+// what the AI read becomes a draft that a person approves before anything is
+// saved. See src/whatsapp/README.md.
+
+export const whatsappGroupStatusEnum = pgEnum("whatsapp_group_status", ["active", "suspended", "deleted"]);
+
+/** A firm's WhatsApp group. The group id is the only way a message finds its firm. */
+export const whatsappGroups = pgTable(
+  "whatsapp_groups",
+  {
+    id: id(),
+    companyId: companyId(),
+    /** Meta's group id. */
+    waGroupId: text("wa_group_id").notNull(),
+    subject: text("subject"),
+    inviteLink: text("invite_link"),
+    /** Language of the agent's replies in this group. */
+    language: languageEnum("language").notNull().default("hi"),
+    status: whatsappGroupStatusEnum("status").notNull().default("active"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("whatsapp_groups_wa_group_uq").on(t.waGroupId), index("whatsapp_groups_company_idx").on(t.companyId)],
+);
+
+/** Every webhook body exactly as Meta sent it (after its signature was checked). Append-only. */
+export const whatsappWebhooks = pgTable("whatsapp_webhooks", {
+  id: id(),
+  body: jsonb("body").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const whatsappEventTypeEnum = pgEnum("whatsapp_event_type", [
+  "message",
+  "status",
+  "group_lifecycle",
+  "group_participants",
+  "group_settings",
+  "group_status",
+]);
+export const whatsappEventStateEnum = pgEnum("whatsapp_event_state", ["pending", "processing", "done", "failed", "unrouted", "needs_manual"]);
+
+/** One message, delivery status or group change from a webhook, processed once. */
+export const whatsappEvents = pgTable(
+  "whatsapp_events",
+  {
+    id: id(),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references(() => whatsappWebhooks.id),
+    /** Message id for messages; otherwise built from the event's own fields. A repeat delivery is dropped. */
+    dedupeKey: text("dedupe_key").notNull(),
+    type: whatsappEventTypeEnum("type").notNull(),
+    waGroupId: text("wa_group_id"),
+    /** Set once the group is known; null while unrouted. */
+    companyId: uuid("company_id").references(() => companies.id),
+    waMessageId: text("wa_message_id"),
+    /** Sender's phone (E.164) when Meta gives it, and their business-scoped id. */
+    senderPhone: text("sender_phone"),
+    senderWaUserId: text("sender_wa_user_id"),
+    /** The message / status / group object, with the webhook's metadata. */
+    payload: jsonb("payload").notNull(),
+    state: whatsappEventStateEnum("state").notNull().default("pending"),
+    /** What was done: "draft", "answer", "chatter", "approved", "unknown_sender"… */
+    outcome: text("outcome"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    lastError: text("last_error"),
+    receivedAt: createdAt(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("whatsapp_events_dedupe_uq").on(t.dedupeKey),
+    index("whatsapp_events_state_idx").on(t.state, t.nextAttemptAt),
+    index("whatsapp_events_company_idx").on(t.companyId, t.receivedAt),
+    index("whatsapp_events_message_idx").on(t.waMessageId),
+  ],
+);
+
+export const whatsappDraftStateEnum = pgEnum("whatsapp_draft_state", ["pending", "approved", "edited", "rejected", "expired"]);
+export const whatsappDraftKindEnum = pgEnum("whatsapp_draft_kind", ["order", "dispatch", "unclear"]);
+
+/**
+ * An entry read from a group message, waiting in the Inbox. One message can
+ * hold entries for several parties: one draft each. Nothing reaches orders or
+ * dispatches until a person approves (in the app, or by replying in the group).
+ */
+export const whatsappDrafts = pgTable(
+  "whatsapp_drafts",
+  {
+    id: id(),
+    companyId: companyId(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => whatsappGroups.id),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => whatsappEvents.id),
+    /** The group message it came from; a reply to it approves or rejects. */
+    waMessageId: text("wa_message_id").notNull(),
+    entryIndex: integer("entry_index").notNull().default(0),
+    kind: whatsappDraftKindEnum("kind").notNull(),
+    inputMethod: inputMethodEnum("input_method").notNull(),
+    senderUserId: uuid("sender_user_id").references(() => users.id),
+    senderPhone: text("sender_phone"),
+    state: whatsappDraftStateEnum("state").notNull().default("pending"),
+    /** needs_review: unclear message; needs_manual: could not be read after retries; unknown_sender. */
+    flag: text("flag"),
+    /** ExtractionResult with this one entry (or a failure with an empty draft), as the review screen takes it. */
+    result: jsonb("result").notNull(),
+    /** Per-field confidence 0–1: { overall, kind, party, lines: [{ item, quantity }] }. */
+    confidence: jsonb("confidence").notNull(),
+    sourceText: text("source_text"),
+    imageAttachmentId: uuid("image_attachment_id").references(() => attachments.id),
+    audioAttachmentId: uuid("audio_attachment_id").references(() => attachments.id),
+    decidedBy: uuid("decided_by").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decidedVia: text("decided_via"),
+    reason: text("reason"),
+    /** The order or dispatch it became. */
+    entityId: uuid("entity_id"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("whatsapp_drafts_event_entry_uq").on(t.eventId, t.entryIndex),
+    index("whatsapp_drafts_company_state_idx").on(t.companyId, t.state, t.createdAt),
+    index("whatsapp_drafts_message_idx").on(t.waMessageId),
+  ],
+);
+
+export const whatsappOutboundStateEnum = pgEnum("whatsapp_outbound_state", ["queued", "sent", "delivered", "read", "failed", "merged"]);
+
+/** What the agent says in a group. At most one per cause (event); queued ones for a group go out as one message. */
+export const whatsappOutbound = pgTable(
+  "whatsapp_outbound",
+  {
+    id: id(),
+    companyId: companyId(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => whatsappGroups.id),
+    /** What it answers: "event:<id>" or "approval:<draft id>". Unique, so one cause never gets two messages. */
+    causeKey: text("cause_key").notNull(),
+    text: text("text").notNull(),
+    /** Quote this message (the question asked, or the approved order). */
+    replyTo: text("reply_to"),
+    state: whatsappOutboundStateEnum("state").notNull().default("queued"),
+    /** Meta's id of the message as sent (shared by queued rows sent together). */
+    waMessageId: text("wa_message_id"),
+    /** For a clarifying question: the candidates offered, so a reply can pick one. */
+    meta: jsonb("meta"),
+    error: text("error"),
+    attempts: integer("attempts").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("whatsapp_outbound_cause_uq").on(t.causeKey),
+    index("whatsapp_outbound_group_state_idx").on(t.groupId, t.state),
+    index("whatsapp_outbound_message_idx").on(t.waMessageId),
+  ],
+);
