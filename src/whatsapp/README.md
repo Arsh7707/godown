@@ -89,7 +89,7 @@ in both places is saved once.
 
 See `.env.example`: `WHATSAPP_MODE`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
 `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_API_VERSION`,
-`WHATSAPP_FAKE_AI`, `PLATFORM_ADMIN_PHONES`. Real reading also uses
+`WHATSAPP_FAKE_AI`, `PLATFORM_ADMIN_PHONES`, and for the test number `WHATSAPP_DIRECT_TEST`, `WHATSAPP_AGENT_ACCESS_TOKEN`, `WHATSAPP_AGENT_PHONE_NUMBER_ID`. Real reading also uses
 `ANTHROPIC_API_KEY` and `SARVAM_API_KEY`, like the app.
 
 ## Simulator (no Meta, no keys)
@@ -110,6 +110,40 @@ each with a `.txt` of its words for the fake reader. The simulator signs every
 body with the app secret and posts it through the same webhook code as Meta.
 
 Tests: `tests/whatsapp.test.ts` (unit, PGlite) and `e2e/whatsapp.spec.ts` (browser).
+
+## Trying it with Meta's free test number (one-to-one)
+
+Meta's test number can't use groups, so with `WHATSAPP_DIRECT_TEST=1` a
+message sent **one-to-one** to the business number by a firm member is
+handled as if posted in their firm's group. Each tester uses their own chat:
+send an order, then **reply "ok" to your own message** to approve (owners and
+supervisors only, as in groups). The confirmation and answers come back in
+that chat. Phones that aren't members of any firm are still ignored.
+
+1. developers.facebook.com → **Create app** (Business) → add **WhatsApp** →
+   **API Setup**. Note the test number's **Phone number ID**; add your phone
+   under **To** (up to 5 phones) and confirm the code.
+2. **App settings → Basic**: copy the **App secret**.
+3. In Vercel → Settings → Environment Variables (the deployment you will
+   test on), set:
+   - `WHATSAPP_MODE=live`, `WHATSAPP_DIRECT_TEST=1`
+   - `WHATSAPP_AGENT_ACCESS_TOKEN` (the token on API Setup; it lasts 24 h, a
+     system-user token doesn't expire) and `WHATSAPP_AGENT_PHONE_NUMBER_ID`.
+     These are separate from the login-code settings, so login is not affected.
+   - `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` (any long random string
+     you make up), `PLATFORM_ADMIN_PHONES` (your phone), and redeploy.
+4. Meta app → **WhatsApp → Configuration → Webhook**: callback URL
+   `https://<your app>/api/whatsapp/webhook`, verify token = the one you made
+   up → **Verify and save** → subscribe to **messages**.
+5. From your phone, message the test number. The chat starts in the first firm
+   your phone belongs to. To use a **test firm** instead (recommended, so test
+   orders don't land in a real firm): add your phone to that firm, then on
+   /admin/whatsapp **Link** the firm to group id `direct:+91XXXXXXXXXX` (your phone).
+6. Open the Inbox of that firm: the draft is there. Approve it there, or
+   reply "ok" to your message in WhatsApp.
+
+Approved test entries are real entries of that firm. Turn `WHATSAPP_DIRECT_TEST`
+off again when done.
 
 ## Going live: manual steps (Meta), not code
 

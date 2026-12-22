@@ -6,7 +6,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { whatsappGroups, whatsappOutbound } from "@/db/schema";
-import { MetaError, type MetaApi } from "./meta";
+import { MetaError, directPhone, type MetaApi } from "./meta";
 
 export const MAX_SEND_ATTEMPTS = 5;
 /** WhatsApp's text limit is 4096; stay well under. */
@@ -43,7 +43,8 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
     const text = rows.map((r) => r.text).join("\n\n").slice(0, MAX_TEXT);
     const replyTo = rows.length === 1 ? rows[0].replyTo : null;
     try {
-      const { messageId } = await meta.sendGroupText(group.waGroupId, text, replyTo);
+      const phone = directPhone(group.waGroupId);
+      const { messageId } = phone ? await meta.sendDirectText(phone, text, replyTo) : await meta.sendGroupText(group.waGroupId, text, replyTo);
       const now = new Date();
       await db
         .update(whatsappOutbound)

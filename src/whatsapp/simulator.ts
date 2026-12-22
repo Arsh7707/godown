@@ -13,7 +13,7 @@ export const SIM_PHONE_NUMBER_ID = "100000000000001";
 export const SIM_DISPLAY_NUMBER = "15550000000";
 
 export interface SimMessage {
-  /** Group the message is posted in. */
+  /** Group the message is posted in; empty = sent one-to-one to the business number. */
   group: string;
   /** Sender's phone, E.164 ("+919800000001"). */
   from: string;
@@ -38,7 +38,7 @@ const wrap = (field: string, value: Record<string, unknown>) => ({
 export function messageBody(m: SimMessage) {
   const id = m.id ?? `wamid.sim-${randomUUID()}`;
   const from = m.from.replace(/^\+/, "");
-  const base: Record<string, unknown> = { from, from_user_id: `sim-user-${from}`, group_id: m.group, id, timestamp: ts() };
+  const base: Record<string, unknown> = { from, from_user_id: `sim-user-${from}`, ...(m.group ? { group_id: m.group } : {}), id, timestamp: ts() };
   if (m.replyTo) base.context = { id: m.replyTo };
   const media = (f: string) => ({ id: f, mime_type: f.endsWith(".ogg") ? "audio/ogg; codecs=opus" : f.endsWith(".png") ? "image/png" : "image/jpeg", sha256: "sim", ...(m.caption ? { caption: m.caption } : {}) });
   const message = m.image ? { ...base, type: "image", image: media(m.image) } : m.audio ? { ...base, type: "audio", audio: { ...media(m.audio), voice: true } } : { ...base, type: "text", text: { body: m.text ?? "" } };

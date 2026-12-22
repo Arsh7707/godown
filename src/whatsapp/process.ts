@@ -25,7 +25,7 @@ import { keytermsFor } from "@/extraction/pipeline";
 import { displayScript } from "@/lib/script";
 import { ctxOf } from "@/entries/save-core";
 import type { Classifier, Classification } from "./classify";
-import { MetaError, type MetaApi } from "./meta";
+import { MetaError, directChatId, type MetaApi } from "./meta";
 import { readMessage, type GroupMessage } from "./webhook";
 import { obviousChatter, parseDecision } from "./decide";
 import { decideByReply, draftsFromReading, expireDrafts, flaggedDraft, memberAsUser, type NewDraftsInput } from "./drafts";
@@ -52,6 +52,8 @@ export interface AgentDeps {
   files: { put(key: string, data: Buffer, contentType: string): Promise<void> };
   /** AI for one message, so its cost is booked to the right firm. */
   readers(who: { companyId: string; userId: string; captureId: string }): Readers;
+  /** Handle one-to-one messages from firm members as their firm's chat (Meta's test number; see meta.ts directTestOn). */
+  directTest?: boolean;
   /** The firm's daily AI limit (the app's cost safety net) is used up. */
   overAiLimit?(companyId: string): Promise<boolean>;
   now?: () => Date;
@@ -205,6 +207,7 @@ async function groupUpdate(deps: AgentDeps, ev: EventRow, g: Record<string, unkn
 // ---------------------------------------------------------------- messages
 
 async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
+  if (!ev.waGroupId && deps.directTest && ev.senderPhone) ev = await asDirectChat(deps.db, ev);
   if (!ev.waGroupId) return { outcome: "not_a_group", state: "unrouted" };
   const [group] = await deps.db.select().from(whatsappGroups).where(eq(whatsappGroups.waGroupId, ev.waGroupId));
   // Unknown group: kept as it came, nothing read, nothing said. Shown to the admin.
@@ -338,6 +341,24 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
   }
   const drafts = await draftsFromReading(deps.db, input, c.kind, result, c.confidence);
   return { ...routed, outcome: `draft:${drafts.length}` };
+}
+
+/**
+ * Test mode: a one-to-one message is kept under the sender's own chat
+ * ("direct:+91…"), which belongs to the firm they are a member of (the
+ * oldest membership, if several; the admin can link it to another).
+ * Strangers get no chat: their message stays "not a group".
+ */
+async function asDirectChat(db: Db, ev: EventRow): Promise<EventRow> {
+  const waGroupId = directChatId(ev.senderPhone!);
+  const [chat] = await db.select({ id: whatsappGroups.id }).from(whatsappGroups).where(eq(whatsappGroups.waGroupId, waGroupId));
+  if (!chat) {
+    const [member] = await db.select().from(users).where(and(eq(users.phone, ev.senderPhone!), eq(users.active, true))).orderBy(asc(users.createdAt)).limit(1);
+    if (!member) return ev;
+    await db.insert(whatsappGroups).values({ companyId: member.companyId, waGroupId, language: member.language, subject: `Test chat ${ev.senderPhone}` }).onConflictDoNothing();
+  }
+  await db.update(whatsappEvents).set({ waGroupId }).where(eq(whatsappEvents.id, ev.id));
+  return { ...ev, waGroupId };
 }
 
 /** The candidates of a "which party?" question, if that is what was replied to. */

@@ -1,8 +1,8 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, not, like } from "drizzle-orm";
 import { db } from "@/db/client";
 import { whatsappEvents, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { fail, json, readJson, withUser } from "@/lib/api";
-import { appSecret, whatsappMode } from "@/whatsapp/meta";
+import { appSecret, directChatId, whatsappMode, DIRECT_PREFIX } from "@/whatsapp/meta";
 import { signBody } from "@/whatsapp/signature";
 import { fillPhones, loadFixtures, messageBody, type SimMessage } from "@/whatsapp/simulator";
 import { firmsWithMembers, linkGroup } from "@/whatsapp/admin";
@@ -20,8 +20,15 @@ const guard = async <T,>(fn: (user: Parameters<Parameters<typeof withUser>[0]>[0
 /** The group chat as the simulator saw it: members' messages and what the agent said, in order. */
 export async function GET(req: Request) {
   return guard(async () => {
-    const companyId = new URL(req.url).searchParams.get("companyId") ?? "";
-    const [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.companyId, companyId));
+    const q = new URL(req.url).searchParams;
+    const companyId = q.get("companyId") ?? "";
+    const phones = rolePhones((await firmsWithMembers(db)).find((f) => f.id === companyId)?.members ?? []);
+    // "{owner}" or a phone: that member's one-to-one test chat.
+    const direct = q.get("direct") ? fillPhones(q.get("direct")!, phones) : null;
+    const [group] = await db
+      .select()
+      .from(whatsappGroups)
+      .where(and(eq(whatsappGroups.companyId, companyId), direct ? eq(whatsappGroups.waGroupId, directChatId(direct)) : not(like(whatsappGroups.waGroupId, `${DIRECT_PREFIX}%`))));
     if (!group?.waGroupId) return json({ ok: true, chat: [], fixtures: fixtureList() });
     const ins = await db.select().from(whatsappEvents).where(and(eq(whatsappEvents.type, "message"), eq(whatsappEvents.waGroupId, group.waGroupId))).orderBy(asc(whatsappEvents.receivedAt)).limit(200);
     const outs = await db.select().from(whatsappOutbound).where(eq(whatsappOutbound.groupId, group.id)).orderBy(asc(whatsappOutbound.createdAt)).limit(200);
@@ -38,6 +45,17 @@ export async function GET(req: Request) {
   });
 }
 
+/** Who "{owner}", "{staff}"… are in a firm's fixtures. */
+function rolePhones(members: { phone: string; role: string; supervisor: boolean }[]): Record<string, string> {
+  const pick = (pred: (m: (typeof members)[number]) => boolean) => members.find(pred)?.phone;
+  return {
+    owner: pick((m) => m.role === "owner") ?? "",
+    staff: pick((m) => m.role === "staff" && !m.supervisor) ?? pick((m) => m.role === "staff") ?? "",
+    supervisor: pick((m) => m.role === "staff" && m.supervisor) ?? "",
+    viewer: pick((m) => m.role === "viewer") ?? "",
+  };
+}
+
 const fixtureList = () => loadFixtures().map((f) => ({ name: f.name, title: f.title, expect: f.expect }));
 
 /**
@@ -46,26 +64,20 @@ const fixtureList = () => loadFixtures().map((f) => ({ name: f.name, title: f.ti
  */
 export async function POST(req: Request) {
   return guard(async () => {
-    const b = await readJson<{ companyId?: string; fixture?: string; message?: { from?: string; text?: string; replyTo?: string } }>(req);
+    const b = await readJson<{ companyId?: string; fixture?: string; direct?: boolean; message?: { from?: string; text?: string; replyTo?: string } }>(req);
     const firm = (await firmsWithMembers(db)).find((f) => f.id === b.companyId);
     if (!firm) return fail("NOT_FOUND", 404);
-    let [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.companyId, firm.id));
+    let [group] = await db.select().from(whatsappGroups).where(and(eq(whatsappGroups.companyId, firm.id), not(like(whatsappGroups.waGroupId, `${DIRECT_PREFIX}%`))));
     if (!group?.waGroupId) group = await linkGroup(db, { companyId: firm.id, waGroupId: `sim-group-${firm.id.slice(0, 8)}`, subject: `${firm.name} · Godown`, language: "hi" });
 
     const members = firm.members;
-    const pick = (pred: (m: (typeof members)[number]) => boolean) => members.find(pred)?.phone;
-    const phones: Record<string, string> = {
-      owner: pick((m) => m.role === "owner") ?? "",
-      staff: pick((m) => m.role === "staff" && !m.supervisor) ?? pick((m) => m.role === "staff") ?? "",
-      supervisor: pick((m) => m.role === "staff" && m.supervisor) ?? "",
-      viewer: pick((m) => m.role === "viewer") ?? "",
-    };
+    const phones = rolePhones(members);
 
     const fixture = b.fixture ? loadFixtures().find((f) => f.name === b.fixture) : null;
     if (b.fixture && !fixture) return fail("NOT_FOUND", 404);
     const list: (SimMessage & { badSignature?: boolean })[] = fixture
-      ? fixture.messages.map((m) => ({ ...m, group: m.group ?? group.waGroupId!, from: fillPhones(m.from, phones), badSignature: fixture.badSignature }))
-      : [{ group: group.waGroupId!, from: fillPhones(b.message?.from ?? "{owner}", phones), text: b.message?.text ?? "", replyTo: b.message?.replyTo || undefined }];
+      ? fixture.messages.map((m) => ({ ...m, group: b.direct ? "" : (m.group ?? group.waGroupId!), from: fillPhones(m.from, phones), badSignature: fixture.badSignature }))
+      : [{ group: b.direct ? "" : group.waGroupId!, from: fillPhones(b.message?.from ?? "{owner}", phones), text: b.message?.text ?? "", replyTo: b.message?.replyTo || undefined }];
 
     const ids: string[] = [];
     const results: { status: number; body: unknown }[] = [];

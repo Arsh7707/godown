@@ -5,6 +5,7 @@
 import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { companies, users, whatsappDrafts, whatsappEvents, whatsappGroups, whatsappOutbound } from "@/db/schema";
+import { directPhone } from "./meta";
 
 export async function adminOverview(db: Db, opts: { since?: Date } = {}) {
   const since = opts.since ?? new Date(Date.now() - 30 * 86_400_000);
@@ -106,6 +107,14 @@ export async function linkGroup(db: Db, input: { companyId: string; waGroupId: s
   const waGroupId = input.waGroupId.trim();
   if (!waGroupId) throw new Error("group id required");
   const [taken] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.waGroupId, waGroupId));
+  const phone = directPhone(waGroupId);
+  if (taken && taken.companyId !== input.companyId && phone) {
+    // A one-to-one test chat moves to another firm the same phone is a member of (e.g. a test firm). Its old drafts stay where they were.
+    const [member] = await db.select({ id: users.id }).from(users).where(and(eq(users.companyId, input.companyId), eq(users.phone, phone), eq(users.active, true)));
+    if (!member) throw new Error("That phone is not a member of this firm");
+    const [moved] = await db.update(whatsappGroups).set({ companyId: input.companyId, updatedAt: new Date() }).where(eq(whatsappGroups.id, taken.id)).returning();
+    return moved;
+  }
   if (taken && taken.companyId !== input.companyId) throw new Error("This group belongs to another firm");
   if (taken) return taken;
   const [row] = await db

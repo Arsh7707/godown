@@ -16,6 +16,8 @@ export interface MetaApi {
   downloadMedia(mediaId: string): Promise<{ data: Buffer; mimeType: string }>;
   /** Text to a group, optionally quoting one of its messages. Returns Meta's message id. */
   sendGroupText(waGroupId: string, text: string, replyTo?: string | null): Promise<{ messageId: string }>;
+  /** Text to one phone (WHATSAPP_DIRECT_TEST only: Meta's test number can't use groups). */
+  sendDirectText(phone: string, text: string, replyTo?: string | null): Promise<{ messageId: string }>;
   /** Live: the group id arrives later in a group_lifecycle_update webhook (matched on requestId). */
   createGroup(subject: string, description?: string): Promise<{ requestId: string | null; waGroupId: string | null; inviteLink: string | null }>;
   inviteLink(waGroupId: string): Promise<string>;
@@ -71,13 +73,21 @@ export class LiveMeta implements MetaApi {
     return { data: Buffer.from(await file.arrayBuffer()), mimeType: (info.mime_type ?? file.headers.get("content-type") ?? "application/octet-stream").split(";")[0] };
   }
 
-  async sendGroupText(waGroupId: string, text: string, replyTo?: string | null) {
+  sendGroupText(waGroupId: string, text: string, replyTo?: string | null) {
+    return this.sendText("group", waGroupId, text, replyTo);
+  }
+
+  sendDirectText(phone: string, text: string, replyTo?: string | null) {
+    return this.sendText("individual", phone.replace(/^\+/, ""), text, replyTo);
+  }
+
+  private async sendText(recipientType: "group" | "individual", to: string, text: string, replyTo?: string | null) {
     const res = await this.call(this.graph(`${this.cfg.phoneNumberId}/messages`), {
       method: "POST",
       body: JSON.stringify({
         messaging_product: "whatsapp",
-        recipient_type: "group",
-        to: waGroupId,
+        recipient_type: recipientType,
+        to,
         type: "text",
         text: { body: text, preview_url: false },
         ...(replyTo ? { context: { message_id: replyTo } } : {}),
@@ -124,6 +134,9 @@ export class SimulatorMeta implements MetaApi {
   async sendGroupText(_waGroupId: string, _text: string, _replyTo?: string | null) {
     return { messageId: `wamid.sim-${randomUUID()}` };
   }
+  async sendDirectText(_phone: string, _text: string, _replyTo?: string | null) {
+    return { messageId: `wamid.sim-${randomUUID()}` };
+  }
   async createGroup(_subject: string, _description?: string) {
     const id = `sim-group-${randomUUID().slice(0, 8)}`;
     return { requestId: null, waGroupId: id, inviteLink: `https://chat.whatsapp.com/sim-${id}` };
@@ -140,11 +153,27 @@ export function whatsappMode(env: Record<string, string | undefined> = process.e
   return env.WHATSAPP_MODE === "live" ? "live" : "simulator";
 }
 
+/**
+ * WHATSAPP_DIRECT_TEST=1: a message sent one-to-one to the business number, by
+ * a phone that is a member of a firm, is handled as if posted in that firm's
+ * group, and the agent answers one-to-one. For Meta's free test number, which
+ * can't use groups. Off unless set.
+ */
+export function directTestOn(env: Record<string, string | undefined> = process.env) {
+  return env.WHATSAPP_DIRECT_TEST === "1" || env.WHATSAPP_DIRECT_TEST === "true";
+}
+
+/** The chat a one-to-one test conversation is kept as: stored like a group, one per phone. */
+export const DIRECT_PREFIX = "direct:";
+export const directChatId = (phone: string) => `${DIRECT_PREFIX}${phone}`;
+export const directPhone = (waGroupId: string | null | undefined) => (waGroupId?.startsWith(DIRECT_PREFIX) ? waGroupId.slice(DIRECT_PREFIX.length) : null);
+
 export function metaApi(env: Record<string, string | undefined> = process.env): MetaApi {
   if (whatsappMode(env) === "simulator") return new SimulatorMeta();
-  const token = env.WHATSAPP_ACCESS_TOKEN?.trim();
-  const phoneNumberId = env.WHATSAPP_PHONE_NUMBER_ID?.trim();
-  if (!token || !phoneNumberId) throw new Error("WHATSAPP_MODE=live needs WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID");
+  // The agent's own number, if set (e.g. Meta's test number), so login codes keep their own.
+  const token = (env.WHATSAPP_AGENT_ACCESS_TOKEN || env.WHATSAPP_ACCESS_TOKEN)?.trim();
+  const phoneNumberId = (env.WHATSAPP_AGENT_PHONE_NUMBER_ID || env.WHATSAPP_PHONE_NUMBER_ID)?.trim();
+  if (!token || !phoneNumberId) throw new Error("WHATSAPP_MODE=live needs WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID (or the WHATSAPP_AGENT_ ones)");
   return new LiveMeta({ token, phoneNumberId, apiVersion: env.WHATSAPP_API_VERSION?.trim() || "v26.0" });
 }
 

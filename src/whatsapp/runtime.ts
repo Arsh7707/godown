@@ -13,7 +13,7 @@ import type { SessionUser } from "@/auth/login";
 import { normalizePhone } from "@/lib/phone";
 import { ClaudeClassifier } from "./classify";
 import { FakeClassifier, FakeExtractor, FakeTranscriber, fakeAiWanted } from "./fake-ai";
-import { appSecret, metaApi } from "./meta";
+import { appSecret, directTestOn, metaApi } from "./meta";
 import { verifySignature } from "./signature";
 import { ingestWebhook } from "./ingest";
 import { processDue, type AgentDeps } from "./process";
@@ -30,6 +30,7 @@ export function agentDeps(): AgentDeps {
     meta,
     files: storage(),
     overAiLimit: fake ? undefined : overDailyLimit,
+    directTest: directTestOn(),
     readers: ({ companyId, userId, captureId }) => {
       if (fake) return { reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 20_000 }, classifier: new FakeClassifier() };
       const onUsage = (u: Parameters<typeof recordClaudeUsage>[3], model: string) => void recordClaudeUsage(companyId, userId, captureId, u, model).catch(() => {});

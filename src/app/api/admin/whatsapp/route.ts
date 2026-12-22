@@ -1,11 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, like, not, or } from "drizzle-orm";
 import { db } from "@/db/client";
 import { whatsappGroups } from "@/db/schema";
 import { fail, json, readJson, withUser } from "@/lib/api";
 import { adminOverview, firmsWithMembers, linkGroup } from "@/whatsapp/admin";
 import { processDue, retryEvent } from "@/whatsapp/process";
 import { agentDeps, isPlatformAdmin } from "@/whatsapp/runtime";
-import { whatsappMode } from "@/whatsapp/meta";
+import { DIRECT_PREFIX, whatsappMode } from "@/whatsapp/meta";
 
 export const maxDuration = 60;
 
@@ -44,7 +44,11 @@ export async function POST(req: Request) {
       case "create": {
         // One group per firm, made by the business number (Groups API). Live: the id arrives in a webhook.
         if (typeof b.companyId !== "string") return fail("BAD_INPUT");
-        const [existing] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.companyId, b.companyId));
+        // Test chats (one-to-one) don't count: a firm still gets its one group.
+        const [existing] = await db
+          .select()
+          .from(whatsappGroups)
+          .where(and(eq(whatsappGroups.companyId, b.companyId), or(isNull(whatsappGroups.waGroupId), not(like(whatsappGroups.waGroupId, `${DIRECT_PREFIX}%`)))));
         if (existing) return fail("HAS_GROUP", 409);
         const firm = (await firmsWithMembers(db)).find((f) => f.id === b.companyId);
         if (!firm) return fail("NOT_FOUND", 404);

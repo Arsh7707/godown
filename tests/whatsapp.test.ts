@@ -13,6 +13,7 @@ import { SimulatorMeta, appSecret, metaApi } from "@/whatsapp/meta";
 import { BACKOFF_MS, MAX_ATTEMPTS, processDue, retryEvent, type AgentDeps } from "@/whatsapp/process";
 import { confidenceOf, draftEntryCaptureId, draftIdOf, wasEdited, bodyFromDraft, afterDraftSaved, memberAsUser, inboxDrafts } from "@/whatsapp/drafts";
 import { pickCandidate } from "@/whatsapp/answer";
+import { linkGroup } from "@/whatsapp/admin";
 import { groupBody, messageBody, statusBody } from "@/whatsapp/simulator";
 import { createParty } from "@/masters/service";
 import { createOrder, getPending } from "@/ledger/service";
@@ -23,6 +24,11 @@ import type { ExtractionResult } from "@/extraction/types";
 
 /** The simulator, recording what the agent says. */
 class RecordingMeta extends SimulatorMeta {
+  direct: { phone: string; text: string; replyTo: string | null }[] = [];
+  async sendDirectText(phone: string, text: string, replyTo?: string | null) {
+    this.direct.push({ phone, text, replyTo: replyTo ?? null });
+    return super.sendDirectText(phone, text, replyTo);
+  }
   sent: { group: string; text: string; replyTo: string | null; id: string }[] = [];
   failNext = 0;
   async sendGroupText(group: string, text: string, replyTo?: string | null) {
@@ -543,5 +549,66 @@ describe("delivery and group updates", () => {
     await ingestWebhook(db, groupBody("group_participants_update", "new@g.us", { type: "group_participants_add", reason: "invite_link", added_participants: [{ wa_id: "919800000002" }] }));
     await processDue(deps);
     expect((await events()).at(-1)).toMatchObject({ state: "done", outcome: "group_participants_add" });
+  });
+});
+
+describe("one-to-one test mode (Meta's test number)", () => {
+  it("off: a one-to-one message is kept and nothing else happens", async () => {
+    await post({ group: "", from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    expect(await events()).toMatchObject([{ state: "unrouted", outcome: "not_a_group" }]);
+    expect(await drafts()).toHaveLength(0);
+  });
+
+  it("on: handled as the sender's firm's chat; approved by replying; confirmed in that chat", async () => {
+    deps.directTest = true;
+    await db.update(s.users).set({ language: "en" }).where(eq(s.users.id, co.owner.userId));
+    const order = await post({ group: "", from: OWNER, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const [d] = await drafts();
+    expect(d).toMatchObject({ kind: "order", state: "pending" });
+    const [chat] = await db.select().from(s.whatsappGroups);
+    expect(chat).toMatchObject({ companyId: co.company.id, waGroupId: `direct:${OWNER}`, language: "en" });
+
+    await post({ group: "", from: OWNER, text: "ok", replyTo: order.id });
+    expect((await drafts())[0].state).toBe("approved");
+    expect(meta.direct).toEqual([{ phone: OWNER, text: "✅ Gupta Traders: D-4012 5 pcs ordered, 5 pcs pending", replyTo: order.id }]);
+    expect(meta.sent).toHaveLength(0);
+  });
+
+  it("on: staff still can't approve by reply", async () => {
+    deps.directTest = true;
+    const order = await post({ group: "", from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: "", from: STAFF, text: "ok", replyTo: order.id });
+    expect((await drafts())[0].state).toBe("pending");
+    expect(meta.direct).toHaveLength(0);
+  });
+
+  it("on: questions are answered to the person who asked", async () => {
+    deps.directTest = true;
+    await createOrder(db, co.staff, { captureId: "o1", channel: "app", inputMethod: "form", partyId: co.sharma.id, orderDate: "2026-10-01", lines: [{ itemId: co.d4012.id, quantity: 20 }] });
+    await post({ group: "", from: STAFF, text: "kitna pending hai Sharma ka?" });
+    // The chat speaks the member's app language (Hindi here).
+    expect(meta.direct.map((m) => [m.phone, m.text])).toEqual([[STAFF, "Sharma Textiles का बाकी: D-4012 20 pcs"]]);
+  });
+
+  it("a test chat can be moved to another firm of the same phone (a test firm), never to a stranger's firm", async () => {
+    deps.directTest = true;
+    await post({ group: "", from: OWNER, text: "Good morning" });
+    const [stranger] = await db.insert(s.companies).values({ name: "Not mine" }).returning();
+    await db.insert(s.users).values({ companyId: stranger.id, phone: "+919811100009", name: "x", role: "owner" });
+    await expect(linkGroup(db, { companyId: stranger.id, waGroupId: `direct:${OWNER}` })).rejects.toThrow(/not a member/);
+    const [other] = await db.insert(s.companies).values({ name: "Mine too" }).returning();
+    await db.insert(s.users).values({ companyId: other.id, phone: OWNER, name: "Me", role: "owner" });
+    const moved = await linkGroup(db, { companyId: other.id, waGroupId: `direct:${OWNER}` });
+    expect(moved.companyId).toBe(other.id);
+    await expect(linkGroup(db, { companyId: stranger.id, waGroupId: GROUP })).resolves.toBeTruthy();
+    await expect(linkGroup(db, { companyId: other.id, waGroupId: GROUP })).rejects.toThrow(/another firm/);
+  });
+
+  it("on: a phone in no firm is still ignored", async () => {
+    deps.directTest = true;
+    await post({ group: "", from: "+919999999999", text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    expect(await events()).toMatchObject([{ state: "unrouted", outcome: "not_a_group" }]);
+    expect(await db.select().from(s.whatsappGroups)).toHaveLength(0);
+    expect(meta.direct).toHaveLength(0);
   });
 });

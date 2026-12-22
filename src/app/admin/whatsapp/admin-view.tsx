@@ -31,6 +31,8 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
   const [replyTo, setReplyTo] = useState("");
   const [link, setLink] = useState({ companyId: "", waGroupId: "" });
   const [busy, setBusy] = useState(false);
+  /** Simulate Meta's test number: messages sent one-to-one (WHATSAPP_DIRECT_TEST), from this member. */
+  const [direct, setDirect] = useState(false);
 
   const load = useCallback(async () => {
     const r = await getJson<Overview>("/api/admin/whatsapp");
@@ -41,12 +43,12 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
   }, []);
   const loadChat = useCallback(async (companyId: string) => {
     if (mode !== "simulator" || !companyId) return;
-    const r = await getJson<{ chat: Chat; fixtures: Fixture[] }>(`/api/whatsapp/simulate?companyId=${companyId}`);
+    const r = await getJson<{ chat: Chat; fixtures: Fixture[] }>(`/api/whatsapp/simulate?companyId=${companyId}${direct ? `&direct=${encodeURIComponent(from)}` : ""}`);
     if (r.ok) {
       setChat(r.chat);
       setFixtures(r.fixtures);
     }
-  }, [mode]);
+  }, [mode, direct, from]);
   useEffect(() => {
     const id = setTimeout(() => void load(), 0);
     return () => clearTimeout(id);
@@ -65,7 +67,7 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
   }
   async function simulate(body: Record<string, unknown>) {
     setBusy(true);
-    const r = await postJson<{ results: { status: number }[] }>("/api/whatsapp/simulate", { companyId: firm, ...body });
+    const r = await postJson<{ results: { status: number }[] }>("/api/whatsapp/simulate", { companyId: firm, direct, ...body });
     setLast(r.ok ? `webhook: ${r.results.map((x) => x.status).join(", ")}` : r.code);
     setBusy(false);
     await Promise.all([load(), loadChat(firm)]);
@@ -185,6 +187,10 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
               </option>
             ))}
           </select>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={direct} onChange={(e) => setDirect(e.target.checked)} />
+            One-to-one, as with Meta&apos;s test number (needs WHATSAPP_DIRECT_TEST=1). The chat shows the selected member&apos;s conversation.
+          </label>
           <div className="grid gap-2 sm:grid-cols-2">
             {fixtures.map((f) => (
               <button key={f.name} disabled={busy} onClick={() => simulate({ fixture: f.name })} className="rounded-control border-2 border-line-strong bg-surface p-3 text-left active:bg-sunken disabled:opacity-50">
