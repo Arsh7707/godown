@@ -1,0 +1,2 @@
+{ "title": "Voice note order", "expect": "The voice note is kept and transcribed; a draft for Gupta Traders, D-4012 12 pcs.",
+  "messages": [{ "from": "{staff}", "audio": "voice-order.ogg" }] }

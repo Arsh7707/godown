@@ -9,7 +9,7 @@
  * it, found by the file's content (the transcriber only sees the bytes).
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Extractor, ExtractorRequest, Transcriber } from "@/extraction/types";
 import type { ModelOutput } from "@/extraction/schema";
@@ -23,7 +23,7 @@ let sidecars: Map<string, string> | null = null;
 export function fixtureWords(data: Buffer, dir = path.join(FIXTURE_DIR, "media")): string | null {
   if (!sidecars) {
     sidecars = new Map();
-    for (const f of readdirSync(dir)) {
+    for (const f of existsSync(dir) ? readdirSync(dir) : []) {
       if (f.endsWith(".txt")) continue;
       try {
         sidecars.set(sha(readFileSync(path.join(dir, f))), readFileSync(path.join(dir, `${f}.txt`), "utf8").trim());

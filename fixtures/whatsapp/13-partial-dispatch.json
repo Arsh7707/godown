@@ -1,0 +1,2 @@
+{ "title": "Partial dispatch, approved by reply", "expect": "Order of 30, then 12 sent and approved: the confirmation shows 18 still pending.",
+  "messages": [{ "from": "{staff}", "text": "Gupta Traders ko Cotton Poplin 30 meter bhejna hai" }, { "from": "{owner}", "replyTo": "$0", "text": "ok" }, { "from": "{staff}", "text": "Gupta Traders ka maal gaya, Cotton Poplin 12 meter" }, { "from": "{owner}", "replyTo": "$2", "text": "👍" }] }

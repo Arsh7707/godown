@@ -1,0 +1,2 @@
+{ "title": "Owner approves by replying", "expect": "The owner replies 'theek hai' to the order: it is saved and one confirmation with the new pending balance is posted.",
+  "messages": [{ "from": "{staff}", "text": "Gupta Traders ko D-4012 5 pcs bhejna hai" }, { "from": "{owner}", "replyTo": "$0", "text": "theek hai" }] }

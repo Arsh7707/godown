@@ -5,7 +5,7 @@
  * pipeline as real traffic.
  */
 import { randomUUID } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { FIXTURE_DIR } from "./meta";
 
@@ -67,6 +67,8 @@ export interface Fixture {
 }
 
 export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
+  // Not deployed with the app: the simulator just has no fixture buttons.
+  if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((f) => f.endsWith(".json"))
     .sort()
