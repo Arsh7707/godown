@@ -1,0 +1,2 @@
+{ "title": "Bad signature", "expect": "Refused with 401 and not stored: it did not come from Meta.", "badSignature": true,
+  "messages": [{ "from": "{owner}", "text": "Sharma ko D-4012 999 pcs bhejna hai" }] }

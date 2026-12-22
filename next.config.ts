@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Browser tests build into their own folder so they never clash with `next dev`.
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  // The WhatsApp simulator reads its made-up messages and media from disk at run time (a few KB).
+  outputFileTracingIncludes: { "/api/**": ["./fixtures/whatsapp/**/*"] },
   // Almost every screen is per-user live data, so plain dynamic rendering is simpler than Cache Components.
   experimental: {
     // Screens already opened show again instantly from the phone's memory. They can't go

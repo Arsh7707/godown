@@ -1,0 +1,2 @@
+{ "title": "Approval by someone not allowed", "expect": "A staff member (not supervisor) replies ok: nothing is saved, the draft stays pending, the attempt is recorded.",
+  "messages": [{ "from": "{staff}", "text": "Gupta Traders ko D-4012 7 pcs bhejna hai" }, { "from": "{staff}", "replyTo": "$0", "text": "ok" }] }

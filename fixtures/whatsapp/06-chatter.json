@@ -1,0 +1,2 @@
+{ "title": "Chatter", "expect": "Nothing happens: no draft, no AI call, nothing said.",
+  "messages": [{ "from": "{staff}", "text": "Good morning ji 🙏" }, { "from": "{owner}", "text": "ok" }] }
