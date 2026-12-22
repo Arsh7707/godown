@@ -7,7 +7,7 @@ import type { DraftEntry, ExtractionResult, Issue } from "@/extraction/types";
 import type { DispatchPlan } from "@/ledger/service";
 import { formatQty, toCenti } from "@/lib/qty";
 import { unitKey, unitLabel } from "@/lib/units";
-import { NetworkError, newId, postJson, upload } from "@/client/api";
+import { NetworkError, getJson, newId, postJson, upload } from "@/client/api";
 import { useCatalog, type CatalogItem } from "@/client/catalog";
 import { get as outboxGet, put as queue, remove as outboxRemove, useAutoSync } from "@/client/outbox";
 import { clearShared, readShared } from "@/client/shared";
@@ -55,6 +55,7 @@ export function EntryScreen({
   shared,
   prefill,
   day,
+  wa,
 }: {
   kind: Kind;
   lang: Lang;
@@ -66,6 +67,8 @@ export function EntryScreen({
   shared?: string;
   /** Start in the form, e.g. a dispatch filled from a pending order. */
   prefill?: FormState;
+  /** A draft from the firm's WhatsApp group (Inbox): reviewed and saved like a reading of this phone's own capture. */
+  wa?: string;
 }) {
   const t = messages(lang);
   const startDate = day ?? today;
@@ -192,6 +195,34 @@ export function EntryScreen({
         });
         if (item.error) setError(t.err[item.error] ?? t.err.UNKNOWN);
       }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A WhatsApp group draft: what was read is shown for review; saved under the draft's own id, so it is saved once.
+  useEffect(() => {
+    if (!wa) return;
+    void (async () => {
+      const r = await getJson<{ draft: { id: string; state: string; inputMethod: "photo" | "voice" | "text" | "form"; result: ExtractionResult; sourceText: string | null; imageAttachmentId: string | null; audioAttachmentId: string | null } }>(`/api/whatsapp/drafts/${wa}`).catch(() => null);
+      if (!r?.ok) {
+        setError(t.err.UNKNOWN);
+        return;
+      }
+      const d = r.draft;
+      const inputMethod = d.inputMethod === "form" ? "text" : d.inputMethod;
+      const attachmentId = d.imageAttachmentId ?? d.audioAttachmentId;
+      if (d.result.ok && d.result.entries.length) {
+        setStep({ s: "review", capture: { captureId: `wa-${d.id}`, inputMethod, attachmentId }, result: d.result, status: d.result.entries.map(() => ({ state: "open" })) });
+        return;
+      }
+      setStep({
+        s: "form",
+        initial: emptyForm(startDate),
+        source: { entryCaptureId: `wa-${d.id}-0`, captureId: null, inputMethod, sourceAttachmentId: attachmentId, sourceText: d.sourceText },
+        issues: [],
+        back: null,
+        entryIndex: null,
+      });
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

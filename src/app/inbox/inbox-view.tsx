@@ -10,7 +10,7 @@ import { ButtonLink } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
 
 /** Entries kept on this phone: captures to review, entries waiting to send, and ones the server refused. */
-export function InboxView({ lang, canEnter }: { lang: Lang; canEnter: boolean }) {
+export function InboxView({ lang, canEnter, hasWhatsApp = false, children }: { lang: Lang; canEnter: boolean; hasWhatsApp?: boolean; children?: React.ReactNode }) {
   const t = messages(lang);
   useAutoSync();
   const items = useOutbox();
@@ -84,9 +84,10 @@ export function InboxView({ lang, canEnter }: { lang: Lang; canEnter: boolean })
 
   return (
     <main className="mx-auto w-full max-w-lg flex-1 space-y-3 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">
+      {children}
       {items.length ? (
         [...items].reverse().map(row)
-      ) : (
+      ) : hasWhatsApp ? null : (
         <EmptyState
           icon="checkCircle"
           title={t.inbox.empty}

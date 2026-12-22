@@ -130,7 +130,7 @@ export class FakeExtractor implements Extractor {
 }
 
 /** WHATSAPP_FAKE_AI=1, or the simulator with no Anthropic key. */
-export function useFakeAi(env: Record<string, string | undefined> = process.env) {
+export function fakeAiWanted(env: Record<string, string | undefined> = process.env) {
   if (env.WHATSAPP_FAKE_AI === "1" || env.WHATSAPP_FAKE_AI === "true") return true;
   if (env.WHATSAPP_FAKE_AI === "0" || env.WHATSAPP_FAKE_AI === "false") return false;
   return env.WHATSAPP_MODE !== "live" && !env.ANTHROPIC_API_KEY;
