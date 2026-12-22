@@ -595,6 +595,9 @@ const en = {
       "product.tax": "GST for bills changed",
       "import.clients": "Clients imported from Excel",
       "import.items": "Items imported from Excel",
+      "whatsapp.approve": "WhatsApp entry approved",
+      "whatsapp.reject": "WhatsApp entry rejected",
+      "whatsapp.denied": "Tried to approve on WhatsApp (not allowed)",
     } as Record<string, string>,
     fields: {
       name: "Name",
@@ -1534,6 +1537,9 @@ const hi: Messages = {
       "product.tax": "बिल का GST बदला",
       "import.clients": "Excel से क्लाइंट",
       "import.items": "Excel से माल",
+      "whatsapp.approve": "WhatsApp वाली एंट्री मंज़ूर",
+      "whatsapp.reject": "WhatsApp वाली एंट्री नामंज़ूर",
+      "whatsapp.denied": "WhatsApp पर मंज़ूरी की कोशिश (इजाज़त नहीं)",
     } as Record<string, string>,
     fields: {
       name: "नाम",

@@ -54,7 +54,8 @@ CREATE TABLE "whatsapp_events" (
 CREATE TABLE "whatsapp_groups" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"company_id" uuid NOT NULL,
-	"wa_group_id" text NOT NULL,
+	"wa_group_id" text,
+	"request_id" text,
 	"subject" text,
 	"invite_link" text,
 	"language" "language" DEFAULT 'hi' NOT NULL,

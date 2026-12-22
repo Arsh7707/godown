@@ -98,7 +98,7 @@ describe("UI messages", () => {
     const { messages } = await import("@/i18n/messages");
     const { readdirSync, readFileSync } = await import("node:fs");
     const actions = new Set<string>();
-    for (const dir of ["ledger", "stock", "billing", "masters", "import"])
+    for (const dir of ["ledger", "stock", "billing", "masters", "import", "whatsapp"])
       for (const f of readdirSync(`src/${dir}`).filter((x) => x.endsWith(".ts")))
         for (const m of readFileSync(`src/${dir}/${f}`, "utf8").matchAll(/(?:(?:audit|log)\(\w+, ctx, |action: )"([a-z]+\.[a-z.]+)"/g)) actions.add(m[1]);
     expect(actions.size).toBeGreaterThan(25);

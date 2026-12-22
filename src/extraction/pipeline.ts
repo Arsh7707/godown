@@ -42,6 +42,8 @@ export interface PipelineInput {
   text?: string | null;
   image?: { data: Buffer; mimeType: string };
   audio?: { data: Buffer; mimeType: string };
+  /** A voice note already turned into text (WhatsApp classifies it first): read as a voice transcript, not transcribed again. */
+  transcript?: string | null;
   /** Date for entries that don't say one (a past day picked in History); defaults to today. */
   defaultDate?: string;
 }
@@ -72,7 +74,7 @@ export async function runExtraction(deps: PipelineDeps, input: PipelineInput): P
   let sourceText = typed;
 
   try {
-    if (!typed && !input.image && !input.audio) throw new ExtractionError("empty_input", "Nothing to read");
+    if (!typed && !input.image && !input.audio && !input.transcript?.trim()) throw new ExtractionError("empty_input", "Nothing to read");
     if (input.image) {
       if (!IMAGE_MIMES.includes(input.image.mimeType as ImageMime)) {
         throw new ExtractionError("error", `Unsupported image type ${input.image.mimeType}`);
@@ -80,8 +82,9 @@ export async function runExtraction(deps: PipelineDeps, input: PipelineInput): P
       if (input.image.data.length > MAX_IMAGE_BYTES) throw new ExtractionError("error", "Image too large");
     }
 
-    let transcript: string | null = null;
-    if (input.audio) {
+    let transcript: string | null = input.transcript?.trim() ? displayScript(input.transcript.trim()) : null;
+    if (transcript) sourceText = [typed, transcript].filter(Boolean).join("\n");
+    else if (input.audio) {
       if (input.audio.data.length > MAX_AUDIO_BYTES) throw new ExtractionError("error", "Voice note too large");
       const t = await bounded(
         deps.transcriber.transcribe(input.audio, { keyterms: keytermsFor(input.catalog), signal }),

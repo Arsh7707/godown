@@ -683,8 +683,10 @@ export const whatsappGroups = pgTable(
   {
     id: id(),
     companyId: companyId(),
-    /** Meta's group id. */
-    waGroupId: text("wa_group_id").notNull(),
+    /** Meta's group id; null until Meta's group_create webhook brings it (live mode). */
+    waGroupId: text("wa_group_id"),
+    /** Meta's request id from "create group", matched against that webhook. */
+    requestId: text("request_id"),
     subject: text("subject"),
     inviteLink: text("invite_link"),
     /** Language of the agent's replies in this group. */

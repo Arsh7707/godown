@@ -1,5 +1,5 @@
 {
-  "id": "0979ccca-4862-4e23-83ba-093c10538fa5",
+  "id": "49f7b424-4a8b-4a27-b546-65d49ec7e395",
   "prevId": "391e72fb-b30d-4ef5-85ab-5219a42886b4",
   "version": "7",
   "dialect": "postgresql",
@@ -4324,7 +4324,13 @@
           "name": "wa_group_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "subject": {
           "name": "subject",

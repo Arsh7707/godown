@@ -1,6 +1,6 @@
 {
-  "id": "15829732-90f7-435d-9e85-567308832aa7",
-  "prevId": "0979ccca-4862-4e23-83ba-093c10538fa5",
+  "id": "067b5fb9-c894-4441-a403-f7a49411a3ee",
+  "prevId": "49f7b424-4a8b-4a27-b546-65d49ec7e395",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4324,7 +4324,13 @@
           "name": "wa_group_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "subject": {
           "name": "subject",
