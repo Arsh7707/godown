@@ -52,6 +52,8 @@ export interface AgentDeps {
   files: { put(key: string, data: Buffer, contentType: string): Promise<void> };
   /** AI for one message, so its cost is booked to the right firm. */
   readers(who: { companyId: string; userId: string; captureId: string }): Readers;
+  /** The firm's daily AI limit (the app's cost safety net) is used up. */
+  overAiLimit?(companyId: string): Promise<boolean>;
   now?: () => Date;
 }
 
@@ -266,6 +268,12 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
   if (msg.kind === "other") {
     await flaggedDraft(deps.db, input, "needs_review");
     return { ...routed, outcome: "unsupported_type" };
+  }
+
+  // Out of AI for today: a person types it in, like the app's form when reading is off.
+  if (await deps.overAiLimit?.(group.companyId)) {
+    await flaggedDraft(deps.db, input, "needs_manual", "unclear", "order", "daily AI limit reached");
+    return { ...routed, outcome: "ai_limit" };
   }
 
   // Photo or voice note: kept with the draft, like the app keeps them.

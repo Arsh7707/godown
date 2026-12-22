@@ -8,7 +8,7 @@ import { after } from "next/server";
 import { db } from "@/db/client";
 import { storage } from "@/storage";
 import { claudeModels, defaultDeps } from "@/extraction";
-import { recordClaudeUsage, recordSpeechUsage } from "@/entries/usage";
+import { overDailyLimit, recordClaudeUsage, recordSpeechUsage } from "@/entries/usage";
 import type { SessionUser } from "@/auth/login";
 import { normalizePhone } from "@/lib/phone";
 import { ClaudeClassifier } from "./classify";
@@ -29,6 +29,7 @@ export function agentDeps(): AgentDeps {
     db,
     meta,
     files: storage(),
+    overAiLimit: fake ? undefined : overDailyLimit,
     readers: ({ companyId, userId, captureId }) => {
       if (fake) return { reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 20_000 }, classifier: new FakeClassifier() };
       const onUsage = (u: Parameters<typeof recordClaudeUsage>[3], model: string) => void recordClaudeUsage(companyId, userId, captureId, u, model).catch(() => {});

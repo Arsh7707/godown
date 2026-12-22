@@ -496,6 +496,15 @@ describe("never losing a message", () => {
     expect((await drafts()).map((x) => [x.kind, x.flag])).toEqual([["order", null]]);
   });
 
+  it("over the firm's daily AI limit: no AI call, a draft to type in", async () => {
+    let calls = 0;
+    classifier = { classify: async (i) => (calls++, new FakeClassifier().classify(i)) };
+    deps.overAiLimit = async () => true;
+    await post({ group: GROUP, from: STAFF, text: "Sharma ko D-4012 20 pcs bhejna hai" });
+    expect(calls).toBe(0);
+    expect(await drafts()).toMatchObject([{ flag: "needs_manual", sourceText: "Sharma ko D-4012 20 pcs bhejna hai" }]);
+  });
+
   it("a send that fails is sent on the next run", async () => {
     await createOrder(db, co.staff, { captureId: "o1", channel: "app", inputMethod: "form", partyId: co.sharma.id, orderDate: "2026-10-01", lines: [{ itemId: co.d4012.id, quantity: 20 }] });
     meta.failNext = 1;
