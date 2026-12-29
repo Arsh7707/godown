@@ -1,0 +1,2 @@
+{ "title": "Same message delivered twice", "expect": "Meta retries a delivery: the second copy is stored as a webhook but makes no second draft.",
+  "messages": [{ "from": "{staff}", "id": "wamid.sim-duplicate-1", "text": "Gupta Traders ko Cotton Poplin 30 meter bhejna hai" }, { "from": "{staff}", "id": "wamid.sim-duplicate-1", "text": "Gupta Traders ko Cotton Poplin 30 meter bhejna hai" }] }

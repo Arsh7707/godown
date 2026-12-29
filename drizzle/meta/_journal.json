@@ -92,6 +92,20 @@
       "when": 1795591283767,
       "tag": "0012_bill_format",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797917523878,
+      "tag": "0013_whatsapp_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797917524453,
+      "tag": "0014_row_level_security",
+      "breakpoints": true
     }
   ]
 }

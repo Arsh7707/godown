@@ -1,0 +1,86 @@
+/**
+ * The WhatsApp group agent through the real app, with the simulator (no
+ * Meta) and the fake AI: a group message becomes an Inbox draft, saving it
+ * makes the order and posts one confirmation; a dispatch approved by an
+ * owner's "ok" reply is saved and confirmed with what is still pending.
+ *
+ * Uses Probe Cloth for Gupta Traders, like the API tests, so the numbers
+ * the screen tests check never move.
+ */
+import { createHmac } from "node:crypto";
+import { test, expect, stateFile } from "./fixtures";
+import { BASE } from "./env";
+
+test.use({ storageState: stateFile("owner") });
+
+type Chat = { chat: { text: string; agent: boolean; id: string | null; outcome: string | null }[] };
+
+test("a group order becomes an Inbox draft; saving it posts one confirmation", async ({ page, seed }) => {
+  const tag = String(Date.now()).slice(-3);
+  const qty = 3 + (Number(tag) % 5);
+  const sim = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `Gupta Traders ko Probe Cloth ${qty} pcs bhejna hai #${tag}` } } });
+  expect(sim.status()).toBe(200);
+
+  await page.goto("/inbox");
+  const card = page.getByTestId("wa-draft").filter({ hasText: `Probe Cloth ${qty}` }).first();
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("Staff Kumar");
+  await card.getByRole("link", { name: "Review" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Saved", { exact: false }).first()).toBeVisible();
+
+  // The draft is done, and the group got exactly one confirmation for it.
+  await expect
+    .poll(async () => {
+      const r = (await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat;
+      return r.chat.filter((m) => m.agent && m.text.includes(`Probe Cloth ${qty} pcs`)).length;
+    })
+    .toBe(1);
+  await page.goto("/inbox");
+  await expect(page.getByTestId("wa-draft").filter({ hasText: `#${tag}` })).toHaveCount(0);
+});
+
+test("a dispatch approved by the owner's reply is saved and confirmed with the balance", async ({ page, seed }) => {
+  const order = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "Gupta Traders ko Probe Cloth 9 pcs bhejna hai" } } });
+  const [orderId] = ((await order.json()) as { ids: string[] }).ids;
+  await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{owner}", text: "theek hai", replyTo: orderId } } });
+  const sent = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "Gupta Traders ka maal gaya, Probe Cloth 4 pcs" } } });
+  const [sentId] = ((await sent.json()) as { ids: string[] }).ids;
+  // A staff member's ok approves nothing.
+  await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "ok", replyTo: sentId } } });
+  let chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
+  expect(chat.find((m) => m.id === sentId)?.outcome).toMatch(/^draft/);
+  expect(chat.filter((m) => m.agent && m.text.includes("Probe Cloth 4 pcs"))).toHaveLength(0);
+
+  await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{owner}", text: "👍", replyTo: sentId } } });
+  chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
+  const confirmations = chat.filter((m) => m.agent && m.text.includes("Probe Cloth 4 pcs"));
+  expect(confirmations).toHaveLength(1);
+  // Hindi group: "✅ Gupta Traders: Probe Cloth 4 pcs भेजा, N pcs बाकी".
+  expect(confirmations[0].text).toMatch(/^✅ Gupta Traders: Probe Cloth 4 pcs भेजा, \d+ pcs बाकी$/);
+});
+
+test("the webhook: Meta's handshake, and anything unsigned is refused and not stored", async ({ request }) => {
+  const ok = await request.get(`${BASE}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=e2e-verify-token&hub.challenge=12345`);
+  expect(ok.status()).toBe(200);
+  expect(await ok.text()).toBe("12345");
+  expect((await request.get(`${BASE}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1`)).status()).toBe(403);
+
+  const body = JSON.stringify({ object: "whatsapp_business_account", entry: [] });
+  expect((await request.post(`${BASE}/api/whatsapp/webhook`, { data: body, headers: { "content-type": "application/json" } })).status()).toBe(401);
+  const wrong = `sha256=${createHmac("sha256", "not-the-secret").update(body).digest("hex")}`;
+  expect((await request.post(`${BASE}/api/whatsapp/webhook`, { data: body, headers: { "content-type": "application/json", "x-hub-signature-256": wrong } })).status()).toBe(401);
+  const right = `sha256=${createHmac("sha256", "e2e-whatsapp-secret").update(body).digest("hex")}`;
+  expect((await request.post(`${BASE}/api/whatsapp/webhook`, { data: body, headers: { "content-type": "application/json", "x-hub-signature-256": right } })).status()).toBe(200);
+});
+
+test("the admin page and simulator are for platform admins only", async ({ page, browser }) => {
+  await page.goto("/admin/whatsapp");
+  await expect(page.getByText("Mode:")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Simulator" })).toBeVisible();
+  const staff = await browser.newContext({ storageState: stateFile("staff") });
+  const p = await staff.newPage();
+  expect((await p.request.get(`${BASE}/api/admin/whatsapp`)).status()).toBe(403);
+  expect((await p.request.post(`${BASE}/api/whatsapp/simulate`, { data: {} })).status()).toBe(403);
+  await staff.close();
+});

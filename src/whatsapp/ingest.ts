@@ -1,0 +1,27 @@
+/**
+ * The webhook's first job, before answering Meta: keep the body as it came,
+ * then one event row per message / status / group change. A message Meta
+ * delivers twice has the same id and is kept once.
+ */
+import { inArray } from "drizzle-orm";
+import type { Db } from "@/db/types";
+import { whatsappEvents, whatsappWebhooks } from "@/db/schema";
+import { parseWebhook } from "./webhook";
+
+export async function ingestWebhook(db: Db, body: unknown): Promise<{ webhookId: string; events: number; newEventIds: string[]; duplicates: number }> {
+  const [hook] = await db.insert(whatsappWebhooks).values({ body: body ?? {} }).returning({ id: whatsappWebhooks.id });
+  const parsed = parseWebhook(body);
+  if (!parsed.length) return { webhookId: hook.id, events: 0, newEventIds: [], duplicates: 0 };
+  const inserted = await db
+    .insert(whatsappEvents)
+    .values(parsed.map((e) => ({ ...e, webhookId: hook.id })))
+    .onConflictDoNothing({ target: whatsappEvents.dedupeKey })
+    .returning({ id: whatsappEvents.id });
+  return { webhookId: hook.id, events: parsed.length, newEventIds: inserted.map((r) => r.id), duplicates: parsed.length - inserted.length };
+}
+
+/** Events already stored for these keys (to tell a duplicate delivery from a new one). */
+export async function eventsByKey(db: Db, keys: string[]) {
+  if (!keys.length) return [];
+  return db.select().from(whatsappEvents).where(inArray(whatsappEvents.dedupeKey, keys));
+}

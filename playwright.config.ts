@@ -61,6 +61,12 @@ export default defineConfig({
       SARVAM_API_KEY: "",
       VAPID_PUBLIC_KEY: "",
       VAPID_PRIVATE_KEY: "",
+      // WhatsApp: the simulator (no Meta) and the fake AI; the owner is the platform admin.
+      WHATSAPP_MODE: "simulator",
+      WHATSAPP_FAKE_AI: "1",
+      WHATSAPP_APP_SECRET: "e2e-whatsapp-secret",
+      WHATSAPP_VERIFY_TOKEN: "e2e-verify-token",
+      PLATFORM_ADMIN_PHONES: "+919000000001",
     },
   },
 });

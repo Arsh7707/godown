@@ -46,6 +46,8 @@ next-env.d.ts
 !/fixtures/README.md
 !/fixtures/catalog.example.json
 !/fixtures/example-*
+# Made-up WhatsApp test messages for the simulator and tests (no customer data).
+!/fixtures/whatsapp/
 /fixtures/results/
 
 # Real company seed data (names, phone numbers)

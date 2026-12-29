@@ -64,5 +64,5 @@ export default async function NewDispatchPage({ searchParams }: PageProps<"/disp
       };
     }
   }
-  return <EntryScreen kind="dispatch" lang={user.language} today={today} day={day} resume={one(sp.resume)} fix={one(sp.fix)} shared={one(sp.shared)} prefill={prefill} />;
+  return <EntryScreen kind="dispatch" lang={user.language} today={today} day={day} resume={one(sp.resume)} fix={one(sp.fix)} shared={one(sp.shared)} wa={one(sp.wa)} prefill={prefill} />;
 }
