@@ -444,17 +444,18 @@ async function correction(deps: AgentDeps, ev: EventRow, group: Group, sender: M
 
 /**
  * Test mode: a one-to-one message is kept under the sender's own chat
- * ("direct:+91…"), which belongs to the firm they are a member of (the
- * oldest membership, if several; the admin can link it to another).
- * Strangers get no chat: their message stays "not a group".
+ * ("direct:+91…"), which belongs to the firm they are a member of. A member
+ * of several firms gets no chat until the admin links one, so test messages
+ * never land in a real firm's books by guess; theirs shows as an unknown
+ * group and is read once linked. Strangers stay "not a group".
  */
 async function asDirectChat(db: Db, ev: EventRow): Promise<EventRow> {
   const waGroupId = directChatId(ev.senderPhone!);
   const [chat] = await db.select({ id: whatsappGroups.id }).from(whatsappGroups).where(eq(whatsappGroups.waGroupId, waGroupId));
   if (!chat) {
-    const [member] = await db.select().from(users).where(and(eq(users.phone, ev.senderPhone!), eq(users.active, true))).orderBy(asc(users.createdAt)).limit(1);
+    const [member, another] = await db.select().from(users).where(and(eq(users.phone, ev.senderPhone!), eq(users.active, true))).limit(2);
     if (!member) return ev;
-    await db.insert(whatsappGroups).values({ companyId: member.companyId, waGroupId, language: member.language, subject: `Test chat ${ev.senderPhone}` }).onConflictDoNothing();
+    if (!another) await db.insert(whatsappGroups).values({ companyId: member.companyId, waGroupId, language: member.language, subject: `Test chat ${ev.senderPhone}` }).onConflictDoNothing();
   }
   await db.update(whatsappEvents).set({ waGroupId }).where(eq(whatsappEvents.id, ev.id));
   return { ...ev, waGroupId };

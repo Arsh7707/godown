@@ -219,7 +219,7 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
                   {m.from} · {when(m.at)} {m.replyTo && "· ↩︎ reply"} {m.outcome && `· ${m.outcome}`} {m.agent && `· ${m.state}`}
                 </div>
                 <div className="whitespace-pre-wrap">{m.text}</div>
-                {!m.agent && m.id && (
+                {m.id && (
                   <button className="text-xs text-brand" onClick={() => setReplyTo(m.id!)}>
                     reply to this
                   </button>
