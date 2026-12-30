@@ -3,7 +3,13 @@
 export type ApiResult<T = Record<string, unknown>> = ({ ok: true } & T) | { ok: false; code: string; message?: string; details?: Record<string, unknown> };
 
 // This document must never persist a late response after logout.
-export let signedOut = false;
+let signedOut = false;
+
+// Logout can happen in another tab while a request is in flight.
+export function isSignedOut() {
+  return signedOut;
+}
+
 export function markSignedOut() {
   signedOut = true;
 }

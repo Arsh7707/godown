@@ -65,3 +65,34 @@ it("keeps unsynced work and reports an incomplete logout if revocation fails", a
   expect(replace).not.toHaveBeenCalled();
   expect(clear).not.toHaveBeenCalled();
 });
+
+it.each(["READ_FAILED", "FIRM_CHANGED"])("stops syncing after logout even when the pending request returns %s", async (code) => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const { get, sync, clearOutbox } = await import("@/client/outbox");
+  const { markSignedOut } = await import("@/client/api");
+  // Seed both entries before starting sync, bypassing put's automatic sync.
+  await get("first");
+  await new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("order-book");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("outbox", "readwrite");
+      for (const [createdAt, id] of ["first", "second"].entries()) {
+        tx.objectStore("outbox").put({ id, createdAt, type: "capture", kind: "order", inputMethod: "text", captureId: id, state: "queued" });
+      }
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      open.result.close();
+    };
+  });
+  const request = vi.fn(async () => {
+    markSignedOut();
+    await clearOutbox();
+    return Response.json({ ok: false, code });
+  });
+  vi.stubGlobal("fetch", request);
+  await sync();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(await get("first")).toBeUndefined();
+  expect(await get("second")).toBeUndefined();
+});

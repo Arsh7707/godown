@@ -10,7 +10,7 @@
  *   waits in the Inbox for the user to confirm; nothing is saved unreviewed.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { currentFirm, signedOut, NetworkError, postJson, upload } from "./api";
+import { currentFirm, isSignedOut, NetworkError, postJson, upload } from "./api";
 
 /** Name of the firm this screen belongs to (set by the root layout). */
 export function currentFirmName(): string | null {
@@ -80,7 +80,7 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
   const db = await open();
   try {
     // A sync request that finishes after logout must not recreate a draft.
-    if (signedOut && mode === "readwrite" && !clearing) throw new Error("Signed out");
+    if (isSignedOut() && mode === "readwrite" && !clearing) throw new Error("Signed out");
     return await new Promise<T>((resolve, reject) => {
       const transaction = db.transaction(STORE, mode);
       const r = fn(transaction.objectStore(STORE));
@@ -97,7 +97,7 @@ let snapshot: OutboxItem[] = [];
 const listeners = new Set<() => void>();
 async function refresh() {
   const items = ((await tx("readonly", (s) => s.getAll())) as OutboxItem[]).sort((a, b) => a.createdAt - b.createdAt);
-  if (signedOut) return;
+  if (isSignedOut()) return;
   snapshot = items;
   listeners.forEach((l) => l());
 }
@@ -139,13 +139,13 @@ const EMPTY: OutboxItem[] = [];
 let running = false;
 /** Sends everything queued, oldest first. Stops at the first network failure; retried later. */
 export async function sync(): Promise<void> {
-  if (signedOut || running || typeof indexedDB === "undefined") return;
+  if (isSignedOut() || running || typeof indexedDB === "undefined") return;
   running = true;
   try {
     await refresh();
     const here = currentFirm();
     for (const item of snapshot) {
-      if (signedOut) return;
+      if (isSignedOut()) return;
       if (item.state !== "queued") continue;
       // Made in another firm: wait until the app is in that firm again.
       if (item.firm && here && item.firm !== here) continue;
@@ -179,7 +179,7 @@ export async function sync(): Promise<void> {
           await tx("readwrite", (s) => s.put(r.ok ? { ...item, attachmentId, blob: undefined, state: "read" } : { ...item, attachmentId, state: "failed", error: r.code }));
         }
       } catch (e) {
-        if (signedOut) return;
+        if (isSignedOut()) return;
         if (e instanceof NetworkError) break;
         if (e instanceof Error && e.message === "FIRM_CHANGED") continue;
         await tx("readwrite", (s) => s.put({ ...item, state: "failed", error: e instanceof Error ? e.message : "UNKNOWN" }));
