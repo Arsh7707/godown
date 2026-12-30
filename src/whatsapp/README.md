@@ -29,6 +29,8 @@ process.ts   group id → firm (unknown group: kept, "unrouted", nothing else)
              short reply starting "nahi/galat/❌"                        → reject, silently
              any other reply to a pending reading ("nahi, 6 pcs")      → correction: read again, new read-back
              reply to "which party?"                                   → answer for the pick
+             tagged "@Godown …" / its number, a reply to the agent, or a 1:1 chat
+                                                                       → spoken to (below)
              obvious chatter ("gm", "🙏", "ok")                         → nothing, no AI call
              photo / voice → downloaded via Meta, kept as attachments, voice transcribed (Sarvam)
              classify.ts (Claude: Haiku for text, Sonnet for photos)
@@ -38,7 +40,9 @@ process.ts   group id → firm (unknown group: kept, "unrouted", nothing else)
                                       every name known is saved at once and confirmed
                 pending question  → answer.ts (read-only ledger) → one reply
                 unclear           → "needs review" draft, and one line saying it wasn't read
-                chatter           → nothing
+                chatter           → nothing; if spoken to: assistant.ts answers from the
+                                    firm's books (pending, stock, last 7 days) and the chat's
+                                    last 30 messages, read-only, one reply
              failure → retry 1 min, 5 min, 30 min, 2 h, 12 h → "needs manual entry" draft with the original
                                      │
                                      ▼
@@ -62,6 +66,7 @@ in both places is saved once.
 | `drafts.ts` | Drafts, per-field confidence, approve / reject / expire, billing hook |
 | `readback.ts` | What a draft would save (plan), creating new names on "ok", the read-back message |
 | `answer.ts` | Pending answers and the "which party?" question |
+| `assistant.ts` | "@Godown": when it's spoken to, the firm's books and the chat it reads, the answer |
 | `outbound.ts` | One message per cause, bursts sent as one, delivery status |
 | `texts.ts` | Everything the agent says (Hindi / English) |
 | `meta.ts` | `MetaApi`: `LiveMeta` (Graph API) and `SimulatorMeta` |
@@ -100,11 +105,24 @@ in both places is saved once.
   else is a suggestion or a "new party / item?" for a person to confirm in the
   review screen. Picks are learned as extra names, as in the app.
 
+## Talking to it ("@Godown")
+
+In a group the agent answers only when spoken to: a message that tags it
+(`@Godown`, `@गोदाम`, or its number as WhatsApp writes a tag, set in
+`WHATSAPP_AGENT_PHONE`), or a reply to something it said (not a read-back:
+replies to those are "ok" or a correction). In a one-to-one chat every
+message is to it. Orders said to it are still read as orders (draft,
+read-back, "ok"); anything else is answered by Claude from the firm's own
+books and the chat's recent messages only. It can't save or change anything,
+strangers are never answered, and the daily AI limit applies. Meta's docs
+don't say how a tag arrives in a group message's webhook, so the text is
+matched; check it once groups are live.
+
 ## Settings
 
 See `.env.example`: `WHATSAPP_MODE`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
 `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_API_VERSION`,
-`WHATSAPP_FAKE_AI`, `PLATFORM_ADMIN_PHONES`, and for the test number `WHATSAPP_DIRECT_TEST`, `WHATSAPP_AGENT_ACCESS_TOKEN`, `WHATSAPP_AGENT_PHONE_NUMBER_ID`. Real reading also uses
+`WHATSAPP_FAKE_AI`, `PLATFORM_ADMIN_PHONES`, `WHATSAPP_AGENT_PHONE` (the agent's number, e.g. `+14314462716`, so a tag of it is recognised), and for the test number `WHATSAPP_DIRECT_TEST`, `WHATSAPP_AGENT_ACCESS_TOKEN`, `WHATSAPP_AGENT_PHONE_NUMBER_ID`. Real reading also uses
 `ANTHROPIC_API_KEY` and `SARVAM_API_KEY`, like the app.
 
 ## Simulator (no Meta, no keys)

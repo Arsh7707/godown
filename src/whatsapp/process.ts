@@ -31,6 +31,8 @@ import { readMessage, type GroupMessage } from "./webhook";
 import { obviousChatter, parseDecision } from "./decide";
 import { approveInChat, canApproveByReply, decideByReply, draftsFromReading, draftsQuoted, expireDrafts, flaggedDraft, memberAsUser, rejectDraft, type DraftRow, type NewDraftsInput } from "./drafts";
 import { planFor, readBackText, unclearText } from "./readback";
+import { agentMessage, chatHistory, firmBooks, mentionsAgent, withoutMention, type Assistant } from "./assistant";
+import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, queueOutbound } from "./outbound";
 
@@ -45,6 +47,8 @@ const LEASE_MS = 5 * 60_000;
 export interface Readers {
   reading: PipelineDeps;
   classifier: Classifier;
+  /** Answers when spoken to ("@Godown …"). Optional: without it the agent stays quiet. */
+  assistant?: Assistant;
 }
 
 export interface AgentDeps {
@@ -242,6 +246,14 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     return { ...routed, outcome: "unknown_sender" };
   }
 
+  // Spoken to: tagged, or in a one-to-one chat. The tag is not part of what is read.
+  const tagged = msg.kind === "text" && mentionsAgent(msg.text);
+  let addressed = tagged || !!directPhone(group.waGroupId ?? "");
+  if (tagged && msg.text) {
+    msg.text = withoutMention(msg.text);
+    input.sourceText = msg.text ? displayScript(msg.text) : null;
+  }
+
   // A reply: approve / reject a draft, or pick a party the agent asked about.
   if (msg.replyTo && msg.kind === "text") {
     const decision = parseDecision(msg.text);
@@ -270,10 +282,12 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
         }
       }
     }
+    // A reply to something the agent said is talking to it.
+    if (await agentMessage(deps.db, group.companyId, msg.replyTo)) addressed = true;
   }
 
-  // Free filter first: "ok", "🙏", "good morning" never reach the AI.
-  if (msg.kind === "text" && obviousChatter(msg.text)) return { ...routed, outcome: "chatter" };
+  // Free filter first: "ok", "🙏", "good morning" never reach the AI (unless it was tagged: "@Godown hi").
+  if (msg.kind === "text" && obviousChatter(msg.text) && !tagged) return { ...routed, outcome: "chatter" };
   if (msg.kind === "other") {
     await flaggedDraft(deps.db, input, "needs_review");
     return { ...routed, outcome: "unsupported_type" };
@@ -325,6 +339,20 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     c = await readers.classifier.classify({ text: input.sourceText, image: image ?? null, fromVoice: !!transcript }, AbortSignal.timeout(readers.reading.timeoutMs ?? 45_000));
   } catch (e) {
     throw new RetryLater(`classify: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // Spoken to, and not an order or a dispatch: answered from the books and the chat.
+  if (addressed && readers.assistant && (c.kind === "chatter" || c.kind === "unclear" || (tagged && c.kind === "pending_question"))) {
+    const text = await readers.assistant
+      .reply(
+        { lang: group.language, firm: user.companyName, asker: { name: user.name, role: user.role }, question: input.sourceText || msg.text || "", history: await chatHistory(deps.db, group, ev.receivedAt), books: await firmBooks(deps.db, ctxOf(user)) },
+        AbortSignal.timeout(readers.reading.timeoutMs ?? 45_000),
+      )
+      .catch((e) => {
+        throw new RetryLater(`assistant: ${e instanceof Error ? e.message : String(e)}`);
+      });
+    if (text) await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text, replyTo: msg.id });
+    return { ...routed, outcome: "assistant" };
   }
 
   if (c.kind === "chatter") return { ...routed, outcome: "chatter" };

@@ -14,6 +14,7 @@ import path from "node:path";
 import type { Extractor, ExtractorRequest, Transcriber } from "@/extraction/types";
 import type { ModelOutput } from "@/extraction/schema";
 import type { Classification, Classifier, ClassifyInput } from "./classify";
+import type { Assistant, AssistantInput } from "./assistant";
 import { FIXTURE_DIR } from "./meta";
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -152,6 +153,28 @@ export class FakeExtractor implements Extractor {
       summary,
       summary_full: summary,
     };
+  }
+}
+
+/**
+ * Stands in for the @Godown assistant: answers a party's pending line from
+ * the books it was given, a question about the chat with the last thing
+ * said, and anything else with "I don't know".
+ */
+export class FakeAssistant implements Assistant {
+  async reply(input: AssistantInput): Promise<string> {
+    const q = input.question.toLowerCase();
+    const pending = /Pending \(still to send\), per party:\n([\s\S]*?)\n\n/.exec(input.books)?.[1] ?? "";
+    const line = pending.split("\n").find((l) => {
+      const name = /^- ([^:]+):/.exec(l)?.[1];
+      return name && name.split(" ").some((w) => w.length > 2 && q.includes(w.toLowerCase()));
+    });
+    if (line) return line.replace(/^- /, "");
+    if (/(kisne|who|kya bola|what did)/i.test(q)) {
+      const last = [...input.history].reverse().find((h) => h.from !== "Godown");
+      return last ? `${last.from}: ${last.text}` : "Nothing in the chat yet.";
+    }
+    return input.lang === "hi" ? "यह Godown में नहीं है।" : "That isn't in Godown.";
   }
 }
 
