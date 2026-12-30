@@ -2,6 +2,9 @@
  * Indian states / UTs (with their GST state codes), and GSTIN / Aadhaar checks.
  */
 
+/** GST rates in use since the 2025 changes; any rate from 0 to 100 is accepted. */
+export const GST_RATES = [0, 3, 5, 18, 40];
+
 /** GST state code → name. Names are what we store and show. */
 export const STATES: { code: string; name: string }[] = [
   { code: "35", name: "Andaman and Nicobar Islands" },

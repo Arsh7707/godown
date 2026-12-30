@@ -4,11 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { messages, type Lang } from "@/i18n/messages";
+import { GST_RATES } from "@/lib/india";
 import { formatQty } from "@/lib/qty";
 import { AliasEditor, HideDelete, mfield, mlabel, useManage } from "@/components/manage-ui";
-
-/** GST rates in use since the 2025 changes (masters/manage.ts GST_RATES). */
-const GST_RATES = [0, 3, 5, 18, 40];
 
 const num = (c: number | null) => (c === null ? "—" : c < 0 ? `−${formatQty(-c)}` : formatQty(c));
 

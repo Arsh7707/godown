@@ -1,10 +1,10 @@
 /** Logs in once per role and saves the session for the other specs. */
 import { writeFileSync } from "node:fs";
 import { test as setup, expect } from "@playwright/test";
-import { ACCESS_CODE, PHONES, type RoleName } from "./env";
+import { ACCESS_CODE, PHONES, type LoginName } from "./env";
 import { stateFile } from "./fixtures";
 
-for (const role of Object.keys(PHONES) as RoleName[]) {
+for (const role of Object.keys(PHONES) as LoginName[]) {
   setup(`log in as ${role}`, async ({ request }) => {
     const phone = PHONES[role];
     const req = await request.post("/api/auth/request", { data: { phone, accessCode: ACCESS_CODE } });

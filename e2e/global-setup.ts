@@ -39,14 +39,14 @@ export default async function globalSetup() {
       .values({ name: "E2E Textiles", city: "Ludhiana", state: "Punjab", gstin: "03AAPFU0939F1ZV", address: "12 Mall Road", upiId: "e2e@okaxis", billPrefix: "E2E" })
       .returning();
     const [fab] = await db.insert(s.companies).values({ name: "E2E Fabrics", stockCompanyId: co.id }).returning();
-    const user = async (companyId: string, role: "owner" | "staff" | "viewer", phone: string, name: string) => {
+    const user = async (companyId: string, role: "owner" | "staff" | "viewer", phone: string, name: string, stockId = companyId) => {
       const [u] = await db.insert(s.users).values({ companyId, phone: `+91${phone}`, name, role, language: "en" }).returning();
-      return { companyId, userId: u.id, role, stockId: co.id } satisfies Ctx;
+      return { companyId, userId: u.id, role, stockId } satisfies Ctx;
     };
     const owner = await user(co.id, "owner", PHONES.owner, "Owner Singh");
     const staff = await user(co.id, "staff", PHONES.staff, "Staff Kumar");
     await user(co.id, "viewer", PHONES.viewer, "Viewer Devi");
-    const fabOwner = await user(fab.id, "owner", PHONES.owner, "Owner Singh");
+    const fabOwner = await user(fab.id, "owner", PHONES.owner, "Owner Singh", co.id);
 
     const sharma = await createParty(db, owner, { name: "Sharma Textiles", aliases: ["Sharma"] });
     const gupta = await createParty(db, owner, { name: "Gupta Traders" });
@@ -84,8 +84,18 @@ export default async function globalSetup() {
     const [{ shareToken }] = await db.select({ shareToken: s.bills.shareToken }).from(s.bills);
     const unbilled = await createDispatch(db, staff, { ...app, captureId: cid(), partyId: gupta.id, dispatchDate: addDays(today, -1), lines: [{ itemId: probe.id, quantity: 1 }] });
 
+    // Random requests can save arbitrary names. Keep their owner, stock and records separate.
+    const [sandbox] = await db.insert(s.companies).values({ name: "Fuzz Textiles" }).returning();
+    const fuzz = await user(sandbox.id, "owner", PHONES.fuzzer, "API Fuzzer");
+    const party = await createParty(db, fuzz, { name: "Fuzz Client" });
+    const item = await createItem(db, fuzz, { name: "Fuzz Cloth", unit: "pcs" });
+    const lines = [{ itemId: item.id, quantity: 2 }];
+    const fuzzOrder = await createOrder(db, fuzz, { ...app, captureId: cid(), partyId: party.id, orderDate: today, lines });
+    const fuzzDispatch = await createDispatch(db, fuzz, { ...app, captureId: cid(), partyId: party.id, dispatchDate: today, lines });
+    const fuzzer = { partyId: party.id, itemId: item.id, orderId: fuzzOrder.orderId, dispatchId: fuzzDispatch.dispatchId };
+
     mkdirSync("e2e/.state", { recursive: true });
-    const seed = { companyId: co.id, fabricsId: fab.id, sharma: sharma.id, gupta: gupta.id, d4012: d4012.id, cotton: cotton.id, rayon: rayon.id, probe: probe.id, orderId: order.orderId, dispatchId: dispatch.dispatchId, looseDispatchId: loose.dispatchId, billId: bill.billId, billToken: shareToken, unbilledDispatchId: unbilled.dispatchId };
+    const seed = { fuzzer, companyId: co.id, fabricsId: fab.id, sharma: sharma.id, gupta: gupta.id, d4012: d4012.id, cotton: cotton.id, rayon: rayon.id, probe: probe.id, orderId: order.orderId, dispatchId: dispatch.dispatchId, looseDispatchId: loose.dispatchId, billId: bill.billId, billToken: shareToken, unbilledDispatchId: unbilled.dispatchId };
     writeFileSync(SEED_FILE, JSON.stringify(seed, null, 2));
   } finally {
     await sql.end();

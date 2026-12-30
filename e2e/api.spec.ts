@@ -6,15 +6,17 @@
  */
 import fc from "fast-check";
 import type { APIRequestContext } from "@playwright/test";
-import { test, expect, stateFile, type Seed } from "./fixtures";
+import { test, expect, stateFile, type ApiRecords, type Seed } from "./fixtures";
 
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 const tomorrow = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() + 86_400_000));
 const uid = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const order = (s: Seed, over: Record<string, unknown> = {}) => ({ entryCaptureId: uid(), inputMethod: "form", partyId: s.gupta, date: today(), lines: [{ itemId: s.probe, quantity: "2" }], ...over });
 
+const mainRecords = (s: Seed) => ({ partyId: s.sharma, itemId: s.d4012, orderId: s.orderId, dispatchId: s.dispatchId });
+
 /** Every endpoint that needs a login, with a body that would be valid. */
-const ENDPOINTS = (s: Seed): [string, string][] => [
+const ENDPOINTS = (s: ApiRecords): [string, string][] => [
   ["GET", "/api/activity"],
   ["GET", "/api/catalog"],
   ["POST", `/api/dispatches/${s.dispatchId}/cancel`],
@@ -25,7 +27,7 @@ const ENDPOINTS = (s: Seed): [string, string][] => [
   ["GET", "/api/firm"],
   ["GET", "/api/import"],
   ["POST", "/api/import"],
-  ["POST", `/api/items/${s.d4012}/settings`],
+  ["POST", `/api/items/${s.itemId}/settings`],
   ["POST", "/api/items"],
   ["POST", "/api/manage"],
   ["POST", "/api/me/language"],
@@ -33,7 +35,7 @@ const ENDPOINTS = (s: Seed): [string, string][] => [
   ["POST", `/api/orders/${s.orderId}/correct`],
   ["POST", `/api/orders/${s.orderId}/interpret`],
   ["POST", "/api/orders"],
-  ["GET", `/api/parties/${s.sharma}/pending`],
+  ["GET", `/api/parties/${s.partyId}/pending`],
   ["POST", "/api/parties"],
   ["POST", "/api/products"],
   ["GET", "/api/push/subscribe"],
@@ -52,7 +54,7 @@ const call = (r: APIRequestContext, method: string, url: string, data?: unknown,
 
 test("without a login every endpoint answers 401", async ({ playwright, seed }) => {
   const r = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL });
-  for (const [method, url] of ENDPOINTS(seed)) {
+  for (const [method, url] of ENDPOINTS(mainRecords(seed))) {
     const res = await call(r, method, url, {});
     expect(res.status(), `${method} ${url}`).toBe(401);
   }
@@ -63,29 +65,15 @@ test("without a login every endpoint answers 401", async ({ playwright, seed }) 
   await r.dispose();
 });
 
-test.describe("as owner", () => {
-  test.use({ storageState: stateFile("owner") });
-
-  test("garbage bodies get a clear 4xx, never a server error", async ({ request, seed }) => {
-    const junk: unknown[] = [undefined, "not json", "", [], {}, null, 0, { lines: "x" }, { partyId: "abc", date: "2026-13-45", lines: [{ itemId: "x", quantity: "-1" }] }, { baseRev: "1" }, { baseRev: 1e309 }, { action: "nope" }, { a: "x".repeat(200_000) }];
-    for (const [method, url] of ENDPOINTS(seed)) {
-      // push/test takes no body, and answers 503 on purpose here (no push keys in tests).
-      if (method !== "POST" || url === "/api/push/test") continue;
-      for (const body of junk) {
-        const res = await call(request, method, url, body);
-        expect(res.status(), `${url} with ${JSON.stringify(body)?.slice(0, 80)}`).toBeLessThan(500);
-      }
-    }
-  });
+test.describe("isolated firm", () => {
+  test.use({ storageState: stateFile("fuzzer") });
 
   test("random bodies (fuzzing) never cause a server error", async ({ request, seed }) => {
     // Session and firm endpoints are left out: a lucky random body could log out or switch firm mid-run.
-    const targets = ENDPOINTS(seed).filter(([m, u]) => m === "POST" && !u.startsWith("/api/firm") && !u.startsWith("/api/push"));
+    const targets = ENDPOINTS(seed.fuzzer).filter(([m, u]) => m === "POST" && !u.startsWith("/api/firm") && !u.startsWith("/api/push"));
     const value = fc.oneof(fc.string(), fc.integer(), fc.double(), fc.boolean(), fc.constant(null), fc.uuid(), fc.date({ noInvalidDate: true }).map((d) => d.toISOString().slice(0, 10)));
     const field = fc.constantFrom("partyId", "itemId", "date", "lines", "quantity", "unit", "baseRev", "action", "name", "entryCaptureId", "inputMethod", "kind", "language", "dispatchLineId", "orderLineId", "rows", "reason");
-    // Some of these really save a client or item. A random name like "acf63" would then stay on screen and fail the design audit's "word glued to a number" rule.
-    const looksGlued = (k: string, v: unknown) => (k === "name" && typeof v === "string" && /[a-zऀ-ॿ]{3,}\d/i.test(v) ? "glued" : v);
-    const body = fc.dictionary(field, fc.oneof(value, fc.array(fc.dictionary(field, value), { maxLength: 3 })), { maxKeys: 8 }).filter((b) => !JSON.stringify(b, looksGlued).includes('"glued"'));
+    const body = fc.dictionary(field, fc.oneof(value, fc.array(fc.dictionary(field, value), { maxLength: 3 })), { maxKeys: 8 });
     await fc.assert(
       fc.asyncProperty(fc.constantFrom(...targets), body, async ([method, url], b) => {
         const res = await call(request, method, url, b);
@@ -93,6 +81,22 @@ test.describe("as owner", () => {
       }),
       { numRuns: Number(process.env.FUZZ_RUNS ?? 150), endOnFailure: true },
     );
+  });
+});
+
+test.describe("as owner", () => {
+  test.use({ storageState: stateFile("owner") });
+
+  test("garbage bodies get a clear 4xx, never a server error", async ({ request, seed }) => {
+    const junk: unknown[] = [undefined, "not json", "", [], {}, null, 0, { lines: "x" }, { partyId: "abc", date: "2026-13-45", lines: [{ itemId: "x", quantity: "-1" }] }, { baseRev: "1" }, { baseRev: 1e309 }, { action: "nope" }, { a: "x".repeat(200_000) }];
+    for (const [method, url] of ENDPOINTS(mainRecords(seed))) {
+      // push/test takes no body, and answers 503 on purpose here (no push keys in tests).
+      if (method !== "POST" || url === "/api/push/test") continue;
+      for (const body of junk) {
+        const res = await call(request, method, url, body);
+        expect(res.status(), `${url} with ${JSON.stringify(body)?.slice(0, 80)}`).toBeLessThan(500);
+      }
+    }
   });
 
   test("invalid entries are refused with the reason, and nothing is saved", async ({ request, seed }) => {

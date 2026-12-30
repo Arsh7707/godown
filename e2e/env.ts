@@ -6,8 +6,9 @@ export const DB_URL = process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432
 export const SEED_FILE = "e2e/.state/seed.json";
 
 /** Test logins (10 digits as typed on the login screen). */
-export const PHONES = { owner: "9000000001", staff: "9000000002", viewer: "9000000003" } as const;
-export type RoleName = keyof typeof PHONES;
+export const PHONES = { owner: "9000000001", staff: "9000000002", viewer: "9000000003", fuzzer: "9000000004" } as const;
+export type LoginName = keyof typeof PHONES;
+export type RoleName = Exclude<LoginName, "fuzzer">;
 
 /**
  * The browser tests reset this database. Refuse anything that is not on this
