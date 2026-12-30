@@ -24,10 +24,9 @@ export default async function NewBillPage({ searchParams }: PageProps<"/bills/ne
   });
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back={`/dispatches/${dispatch}`} title={`${t.b.makeBill}: ${draft.party.name}`} />
+      <AppHeader companyName={user.companyName} userName={user.name} back={`/dispatches/${dispatch}`} title={`${t.b.makeBill}: ${draft.party.name}`} />
       <Page>
         <BillForm
-          lang={user.language}
           mode={{ type: "create", dispatchId: dispatch }}
           initial={{ kind: draft.seller.gstin ? "gst" : "kacha", billDate: draft.billDate, charges: 0, notes: null, shipping: draft.shipping, lines: draft.lines.map((l) => ({ ...l, discountPct: 0 })) }}
           sellerHasGstin={!!draft.seller.gstin}

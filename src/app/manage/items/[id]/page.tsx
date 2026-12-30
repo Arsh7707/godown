@@ -19,8 +19,8 @@ export default async function ItemPage({ params }: PageProps<"/manage/items/[id]
   const siblings = all.filter((x) => x.product === it.product).length;
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/manage/items" title={it.name} />
-      <ItemEditor lang={user.language} item={{ ...it, lowStockLevel: formatQty(it.lowStockLevel) }} used={used} siblings={siblings} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/manage/items" title={it.name} />
+      <ItemEditor item={{ ...it, lowStockLevel: formatQty(it.lowStockLevel) }} used={used} siblings={siblings} />
     </>
   );
 }

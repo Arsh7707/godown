@@ -24,10 +24,9 @@ export default async function EditBillPage({ params }: PageProps<"/bills/[id]/ed
   if (b.status !== "active") redirect(`/bills/${id}`);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back={`/bills/${id}`} title={`${t.b.edit}: ${b.number}`} />
+      <AppHeader companyName={user.companyName} userName={user.name} back={`/bills/${id}`} title={`${t.b.edit}: ${b.number}`} />
       <Page>
         <BillForm
-          lang={user.language}
           mode={{ type: "edit", billId: id, baseRev: b.rev }}
           initial={{ kind: b.kind, billDate: b.billDate, charges: b.charges, notes: b.notes, lines: b.lines, shipping: { transport: b.transport, docket: b.docket, destination: b.destination, paymentTerms: b.paymentTerms, shipTo: b.shipTo } }}
           sellerHasGstin={!!b.seller.gstin}

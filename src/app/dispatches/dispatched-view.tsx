@@ -3,7 +3,7 @@ import { formatDay } from "@/lib/dates";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import type { DispatchSummary } from "@/ledger/queries";
 import { formatQty } from "@/lib/qty";
 import { searchList } from "@/lib/search";
@@ -11,8 +11,8 @@ import { ButtonLink } from "@/components/ui/button";
 import { EmptyState, NoMatch } from "@/components/ui/feedback";
 
 
-export function DispatchedView({ lang, list, showingCancelled, canEnter }: { lang: Lang; list: DispatchSummary[]; showingCancelled: boolean; canEnter: boolean }) {
-  const t = messages(lang);
+export function DispatchedView({ list, showingCancelled, canEnter }: { list: DispatchSummary[]; showingCancelled: boolean; canEnter: boolean }) {
+  const { t } = useMessages();
   const [q, setQ] = useState("");
   const shown = useMemo(() => searchList(list, q, (d) => [d.partyName, d.lrNumber, d.transport, d.takenBy, ...d.lines.map((l) => l.itemName)]), [list, q]);
   // Group by date

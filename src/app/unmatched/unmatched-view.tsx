@@ -4,7 +4,8 @@ import { formatDay } from "@/lib/dates";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import type { UnmatchedLine, UnmatchedParty } from "@/ledger/unmatched";
 import { NetworkError, newId, postJson } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
@@ -140,8 +141,8 @@ function LineCard({ t, line, owner, run, busy }: { t: Messages; line: UnmatchedL
   );
 }
 
-export function UnmatchedView({ lang, open, dismissed, role }: { lang: Lang; open: UnmatchedParty[]; dismissed: UnmatchedParty[]; role: "owner" | "staff" | "viewer" }) {
-  const t = messages(lang);
+export function UnmatchedView({ open, dismissed, role }: { open: UnmatchedParty[]; dismissed: UnmatchedParty[]; role: "owner" | "staff" | "viewer" }) {
+  const { t } = useMessages();
   const owner = role === "owner";
   const { run, busy, msg } = useAct(t);
   // One id per party press: tapping "make order" twice makes one order.

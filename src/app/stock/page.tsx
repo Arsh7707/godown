@@ -11,8 +11,8 @@ export default async function StockPage() {
   const rows = await stockOverview(db, ctxFor(user));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.s.title} />
-      <StockView lang={user.language} rows={rows} canEnter={user.role !== "viewer"} isOwner={user.role === "owner"} />
+      <AppHeader companyName={user.companyName} userName={user.name} title={t.s.title} />
+      <StockView rows={rows} canEnter={user.role !== "viewer"} isOwner={user.role === "owner"} />
     </>
   );
 }

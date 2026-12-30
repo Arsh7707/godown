@@ -27,7 +27,7 @@ export default async function PartyPendingPage({ params }: PageProps<"/pending/p
   const row = (o: (typeof data.open)[number]) => <OrderRow t={t} showParty={false} o={{ ...o, cancelled: o.status === "cancelled" }} />;
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/pending" title={data.party.name} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/pending" title={data.party.name} />
       <Page>
         {(data.party.city || data.party.state || data.party.taxId) && (
           <Card className="flex items-start gap-3 p-4 text-sm text-ink-muted">

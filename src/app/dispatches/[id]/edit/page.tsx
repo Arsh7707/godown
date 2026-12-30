@@ -24,7 +24,6 @@ export default async function EditDispatchPage({ params, searchParams }: PagePro
   return (
     <EditScreen
       kind="dispatch"
-      lang={user.language}
       today={todayIST()}
       title={`${t.e.edit}: ${t.dispatch}`}
       backHref={backHref}

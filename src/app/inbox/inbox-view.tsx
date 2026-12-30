@@ -2,7 +2,7 @@
 import { formatDateTimeIST } from "@/lib/dates";
 
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { remove, useAutoSync, useOutbox, type OutboxItem } from "@/client/outbox";
 import { currentFirm } from "@/client/api";
 import { switchFirm } from "@/client/firm";
@@ -10,8 +10,8 @@ import { ButtonLink } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/feedback";
 
 /** Entries kept on this phone: captures to review, entries waiting to send, and ones the server refused. */
-export function InboxView({ lang, canEnter, hasWhatsApp = false, children }: { lang: Lang; canEnter: boolean; hasWhatsApp?: boolean; children?: React.ReactNode }) {
-  const t = messages(lang);
+export function InboxView({ canEnter, hasWhatsApp = false, children }: { canEnter: boolean; hasWhatsApp?: boolean; children?: React.ReactNode }) {
+  const { t } = useMessages();
   useAutoSync();
   const items = useOutbox();
   const when = (ms: number) => formatDateTimeIST(ms, t.date);

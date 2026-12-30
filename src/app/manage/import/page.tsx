@@ -11,8 +11,8 @@ export default async function ImportPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.imp.title} />
-      <ImportView lang={user.language} today={todayIST()} shared={user.stockId !== user.companyId} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.imp.title} />
+      <ImportView today={todayIST()} shared={user.stockId !== user.companyId} />
     </>
   );
 }

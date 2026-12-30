@@ -30,7 +30,7 @@ export default async function ItemStockPage({ params }: PageProps<"/stock/item/[
   const num = (n: number) => (n < 0 ? `−${formatQty(-n)}` : formatQty(n));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/stock" title={item.name} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/stock" title={item.name} />
       <Page>
         {unitRows.map((u) => (
           <section key={u.unitCode ?? ""} className="space-y-2">

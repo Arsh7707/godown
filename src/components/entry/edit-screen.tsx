@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { useCatalog } from "@/client/catalog";
 import { TaskHeader } from "./task-header";
 import { EntryForm, type FormMode, type SaveOutcome } from "./entry-form";
@@ -11,7 +11,6 @@ import type { EntrySource, FormState } from "./form-state";
 /** Correcting an existing order or dispatch with the same form used to enter it. */
 export function EditScreen({
   kind,
-  lang,
   today,
   title,
   initial,
@@ -20,7 +19,6 @@ export function EditScreen({
   banner,
 }: {
   kind: "order" | "dispatch";
-  lang: Lang;
   today: string;
   title: string;
   initial: FormState;
@@ -29,7 +27,7 @@ export function EditScreen({
   /** Shown above the form, e.g. what a voice update changed. */
   banner?: React.ReactNode;
 }) {
-  const t = messages(lang);
+  const { t } = useMessages();
   const { catalog, addParty, addItem } = useCatalog();
   const [done, setDone] = useState<SaveOutcome | null>(null);
   const source: EntrySource = { entryCaptureId: "edit", captureId: null, inputMethod: "form", sourceAttachmentId: null, sourceText: null };

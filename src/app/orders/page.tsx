@@ -13,8 +13,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const orders = await orderList(db, ctxFor(user));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.ui.orders.title} />
-      <OrdersView lang={user.language} orders={orders} canEnter={user.role !== "viewer"} itemId={one(sp.item)} />
+      <AppHeader companyName={user.companyName} userName={user.name} title={t.ui.orders.title} />
+      <OrdersView orders={orders} canEnter={user.role !== "viewer"} itemId={one(sp.item)} />
     </>
   );
 }

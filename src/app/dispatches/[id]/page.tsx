@@ -29,7 +29,7 @@ export default async function DispatchPage({ params }: PageProps<"/dispatches/[i
   const lineOf = (itemId: string, unitCode: string | null) => d.lines.find((l) => l.itemId === itemId && (l.unitCode ?? null) === (unitCode ?? null)) ?? d.lines.find((l) => l.itemId === itemId);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/dispatches" title={d.partyName} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/dispatches" title={d.partyName} />
       <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">
         <div className="space-y-2 rounded-card bg-surface p-4 shadow-card">
           <div className="flex justify-between">

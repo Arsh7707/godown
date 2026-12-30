@@ -10,8 +10,8 @@ export default async function FirmsPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.f.title} />
-      <FirmsView lang={user.language} firms={await myFirms(db, user)} canAdd={user.role === "owner"} currentName={user.companyName} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.f.title} />
+      <FirmsView firms={await myFirms(db, user)} canAdd={user.role === "owner"} currentName={user.companyName} />
     </>
   );
 }

@@ -12,8 +12,8 @@ export default async function TeamPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/manage" title={t.m.team} />
-      <TeamEditor lang={user.language} me={user.userId} team={await teamList(db, ctxFor(user))} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/manage" title={t.m.team} />
+      <TeamEditor me={user.userId} team={await teamList(db, ctxFor(user))} />
     </>
   );
 }

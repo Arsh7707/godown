@@ -10,8 +10,8 @@ export default async function NewProductPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/stock" title={t.s.newProduct} />
-      <NewProductForm lang={user.language} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/stock" title={t.s.newProduct} />
+      <NewProductForm />
     </>
   );
 }

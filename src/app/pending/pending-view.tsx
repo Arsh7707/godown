@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import type { PendingItem, PendingParty } from "@/ledger/queries";
 import { formatQty } from "@/lib/qty";
 import { searchList } from "@/lib/search";
@@ -15,8 +15,8 @@ import { StatusBadge } from "@/components/ui/status";
 
 
 /** "Which pieces are still left?": by party (tap → its orders) or by item (tap → orders with it). */
-export function PendingView({ lang, parties, items, canEnter }: { lang: Lang; parties: PendingParty[]; items: PendingItem[]; canEnter: boolean }) {
-  const t = messages(lang);
+export function PendingView({ parties, items, canEnter }: { parties: PendingParty[]; items: PendingItem[]; canEnter: boolean }) {
+  const { t } = useMessages();
   const [tab, setTab] = useState<"party" | "item">("party");
   const [q, setQ] = useState("");
   const shownParties = useMemo(() => searchList(parties, q, (p) => [p.partyName, ...p.items.map((i) => i.itemName)]), [parties, q]);

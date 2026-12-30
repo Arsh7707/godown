@@ -12,8 +12,8 @@ export default async function DispatchedPage({ searchParams }: PageProps<"/dispa
   const list = await dispatchList(db, ctxFor(user), { includeCancelled: all === "1", limit: 300 });
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.d.title} />
-      <DispatchedView lang={user.language} list={list} showingCancelled={all === "1"} canEnter={user.role !== "viewer"} />
+      <AppHeader companyName={user.companyName} userName={user.name} title={t.d.title} />
+      <DispatchedView list={list} showingCancelled={all === "1"} canEnter={user.role !== "viewer"} />
     </>
   );
 }

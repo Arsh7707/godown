@@ -11,8 +11,8 @@ export default async function UnmatchedPage() {
   const data = await unmatchedOverview(db, ctxFor(user));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.u.title} />
-      <UnmatchedView lang={user.language} open={data.open} dismissed={data.dismissed} role={user.role} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.u.title} />
+      <UnmatchedView open={data.open} dismissed={data.dismissed} role={user.role} />
     </>
   );
 }

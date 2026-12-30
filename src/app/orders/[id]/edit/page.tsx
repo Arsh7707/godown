@@ -22,7 +22,6 @@ export default async function EditOrderPage({ params }: PageProps<"/orders/[id]/
   return (
     <EditScreen
       kind="order"
-      lang={user.language}
       today={todayIST()}
       title={`${t.e.edit}: ${o.party.name}`}
       backHref={`/orders/${id}`}

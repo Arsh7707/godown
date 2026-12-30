@@ -11,8 +11,8 @@ export default async function PendingPage() {
   const data = await pendingOverview(db, ctxFor(user));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.p.title} />
-      <PendingView lang={user.language} parties={data.parties} items={data.items} canEnter={user.role !== "viewer"} />
+      <AppHeader companyName={user.companyName} userName={user.name} title={t.p.title} />
+      <PendingView parties={data.parties} items={data.items} canEnter={user.role !== "viewer"} />
     </>
   );
 }

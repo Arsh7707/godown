@@ -13,8 +13,8 @@ export default async function ItemsPage() {
   const list = await itemsForManage(db, ctxFor(user));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/manage" title={t.m.items} />
-      <ItemList lang={user.language} list={list} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/manage" title={t.m.items} />
+      <ItemList list={list} />
     </>
   );
 }

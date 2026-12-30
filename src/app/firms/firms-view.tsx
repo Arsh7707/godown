@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import type { Firm } from "@/masters/firms";
 import { NetworkError, postJson } from "@/client/api";
 import { switchFirm } from "@/client/firm";
@@ -168,8 +169,8 @@ function AddFirm({ t, firms, currentName }: { t: Messages; firms: Firm[]; curren
 }
 
 /** All firms of this person: switch, add, own stock or shared godown. */
-export function FirmsView({ lang, firms, canAdd, currentName }: { lang: Lang; firms: Firm[]; canAdd: boolean; currentName: string }) {
-  const t = messages(lang);
+export function FirmsView({ firms, canAdd, currentName }: { firms: Firm[]; canAdd: boolean; currentName: string }) {
+  const { t } = useMessages();
   const { run, busy, message } = useAct(t);
   const roleLabel = { owner: t.m.roleOwner, staff: t.m.roleStaff, viewer: t.m.roleViewer };
   return (

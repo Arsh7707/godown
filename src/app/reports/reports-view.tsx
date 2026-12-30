@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LoadError } from "@/components/ui/feedback";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import type { ByUnit, Report } from "@/reports/service";
 import { getJson, NetworkError } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
@@ -91,8 +92,8 @@ async function exportReport(t: Messages, r: Report, firm: string) {
   XLSX.writeFile(wb, `godown-report-${r.from}-to-${r.to}.xlsx`);
 }
 
-export function ReportsView({ lang, today, firm }: { lang: Lang; today: string; firm: string }) {
-  const t = messages(lang);
+export function ReportsView({ today, firm }: { today: string; firm: string }) {
+  const { t } = useMessages();
   const fmtDate = (d: string) => formatDay(d, t.date, { year: true });
   const [preset, setPreset] = useState<Preset>("month");
   const [custom, setCustom] = useState(() => range("month", today));

@@ -11,7 +11,7 @@ export default async function ManagePage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.m.title} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.m.title} />
       <Page>
         <RowGroup>
           <ListRow href="/manage/clients" icon="users" title={t.m.clients} subtitle={t.m.clientsHint} />

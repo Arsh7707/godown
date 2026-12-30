@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Lang } from "@/i18n/messages";
 import { LangToggle } from "./lang-toggle";
 import { SideMenu, type MenuInfo } from "./side-menu";
 import { OfflineNote } from "./offline-note";
@@ -13,9 +14,9 @@ import { Icon } from "./ui/icons";
  * inner screens show a back arrow and the title. The firm is always named,
  * so an entry never goes into the wrong one unnoticed.
  */
-export function AppHeader({ companyName, userName, lang, back, title, menu }: { companyName: string; userName: string; lang: Lang; back?: string; title?: string; menu?: MenuInfo }) {
+export function AppHeader({ companyName, userName, back, title, menu }: { companyName: string; userName: string; back?: string; title?: string; menu?: MenuInfo }) {
   const router = useRouter();
-  const t = messages(lang);
+  const { lang, t } = useMessages();
   async function setLang(l: Lang) {
     await fetch("/api/me/language", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ language: l }) });
     router.refresh();
@@ -30,7 +31,7 @@ export function AppHeader({ companyName, userName, lang, back, title, menu }: { 
         ) : menu ? (
           // Menu at the top-left, apart from the name so neither is cramped.
           <span className="mr-2 shrink-0">
-            <SideMenu lang={lang} companyName={companyName} userName={userName} info={menu} />
+            <SideMenu companyName={companyName} userName={userName} info={menu} />
           </span>
         ) : (
           <span className="w-2" aria-hidden />

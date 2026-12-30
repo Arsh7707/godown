@@ -11,8 +11,8 @@ export default async function ReportsPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.r.title} />
-      <ReportsView lang={user.language} today={todayIST()} firm={user.companyName} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.r.title} />
+      <ReportsView today={todayIST()} firm={user.companyName} />
     </>
   );
 }

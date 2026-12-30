@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { computeBill, formatRupees, paiseToText, parseRupees, type BillKind } from "@/billing/compute";
 import { NetworkError, postJson } from "@/client/api";
 import { GST_RATES } from "@/lib/india";
@@ -59,7 +59,6 @@ const toRow = (l: BillFormLine): Row => ({
 const hundredths = (s: string) => parseRupees(s);
 
 export function BillForm({
-  lang,
   mode,
   initial,
   sellerHasGstin,
@@ -67,7 +66,6 @@ export function BillForm({
   interstate,
   today,
 }: {
-  lang: Lang;
   mode: { type: "create"; dispatchId: string } | { type: "edit"; billId: string; baseRev: number };
   initial: { kind: BillKind; billDate: string; lines: BillFormLine[]; charges: number; notes: string | null; shipping: BillShipping };
   sellerHasGstin: boolean;
@@ -75,7 +73,7 @@ export function BillForm({
   interstate: boolean;
   today: string;
 }) {
-  const t = messages(lang);
+  const { t } = useMessages();
   const router = useRouter();
   const [kind, setKind] = useState<BillKind>(initial.kind);
   const [billDate, setBillDate] = useState(initial.billDate);

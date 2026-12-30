@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import type { OrderListRow } from "@/ledger/queries";
 import { searchList } from "@/lib/search";
 import { OrderRow } from "@/components/order-bits";
@@ -16,8 +16,8 @@ import { Icon } from "@/components/ui/icons";
 type Filter = "open" | "done" | "cancelled" | "all";
 
 /** Every order, open ones first by default; pending balance is the big number on each row. */
-export function OrdersView({ lang, orders, canEnter, itemId }: { lang: Lang; orders: OrderListRow[]; canEnter: boolean; itemId?: string }) {
-  const t = messages(lang);
+export function OrdersView({ orders, canEnter, itemId }: { orders: OrderListRow[]; canEnter: boolean; itemId?: string }) {
+  const { t } = useMessages();
   const [filter, setFilter] = useState<Filter>("open");
   const [q, setQ] = useState("");
   const withStatus = useMemo(() => orders.map((o) => ({ o, s: orderStatus(o) })), [orders]);

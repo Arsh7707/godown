@@ -16,8 +16,8 @@ export default async function ClientPage({ params }: PageProps<"/manage/clients/
   const used = await partyUsed(db, user.companyId, id);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/manage/clients" title={p.name} />
-      <ClientEditor lang={user.language} party={p} canDelete={!used} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/manage/clients" title={p.name} />
+      <ClientEditor party={p} canDelete={!used} />
     </>
   );
 }
