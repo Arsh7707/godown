@@ -1,0 +1,1 @@
+ALTER TABLE "stock_movements" ADD COLUMN "counted_at" timestamp with time zone;

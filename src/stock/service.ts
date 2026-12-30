@@ -6,11 +6,15 @@
  *   owed     = balance still to send on open orders
  *   free     = in stock − owed          (low-stock alerts use this)
  *
+ * A count corrects stock as it was when counted, not when it reached the
+ * server (phones send saved counts later): see `stockLevels`' `asOf`.
+ *
  * Dispatching more than is in stock is allowed (the user is warned first);
  * stock then shows negative until a count corrects it.
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@/db/types";
 import { companies, dispatches, items, parties, stockMovements, users } from "@/db/schema";
 import { assertEntryDate, todayIST } from "@/lib/dates";
@@ -35,6 +39,10 @@ export interface StockEntryInput {
   inputMethod: InputMethod;
   sourceAttachmentId?: string | null;
   sourceText?: string | null;
+  /** count: when it was counted (ISO), by the phone's clock. Omitted = now. */
+  countedAt?: string | null;
+  /** The phone's clock when this request was sent; corrects `countedAt` if that clock is wrong. */
+  sentAt?: string | null;
 }
 
 export interface StockLevel {
@@ -77,13 +85,31 @@ export async function loadPoolState(db: Db, stockId: string): Promise<LedgerStat
   return { lines: states.flatMap((st) => st.lines), dispatchLines: states.flatMap((st) => st.dispatchLines), firmOf };
 }
 
-/** Current stock per item and unit, keyed by unitKey(itemId, unit). `stockId` is the firm that holds the stock. */
-export async function stockLevels(db: Db, stockId: string, itemIds?: string[]): Promise<Map<string, StockLevel>> {
+/** The entry a reversal undoes. */
+const reversed = alias(stockMovements, "reversed");
+
+/**
+ * Was this movement already true at `at`? A reversal goes with the entry it
+ * undoes, so an undone entry never counts. Goods dated an earlier day had
+ * moved by then even if typed in later; a count speaks only for its own time.
+ */
+function movedBy(at: Date) {
+  return sql`(coalesce(${reversed.countedAt}, ${reversed.createdAt}, ${stockMovements.countedAt}, ${stockMovements.createdAt}) <= ${at.toISOString()}::timestamptz
+    or (coalesce(${reversed.kind}, ${stockMovements.kind}) <> 'count' and coalesce(${reversed.entryDate}, ${stockMovements.entryDate}) < ${todayIST(at)}))`;
+}
+
+/**
+ * Stock per item and unit, keyed by unitKey(itemId, unit). `stockId` is the firm that holds the stock.
+ * `asOf` gives the stock as it was at that time, by today's records: cancelled
+ * and corrected entries count as they stand now.
+ */
+export async function stockLevels(db: Db, stockId: string, itemIds?: string[], asOf?: Date): Promise<Map<string, StockLevel>> {
   const [moves, state] = await Promise.all([
     db
       .select({ itemId: stockMovements.itemId, unit: stockMovements.unit, total: sql<string>`sum(${stockMovements.quantity})` })
       .from(stockMovements)
-      .where(and(eq(stockMovements.companyId, stockId), itemIds?.length ? inArray(stockMovements.itemId, itemIds) : undefined))
+      .leftJoin(reversed, eq(reversed.id, stockMovements.reversesId))
+      .where(and(eq(stockMovements.companyId, stockId), itemIds?.length ? inArray(stockMovements.itemId, itemIds) : undefined, asOf && movedBy(asOf)))
       .groupBy(stockMovements.itemId, stockMovements.unit),
     loadPoolState(db, stockId),
   ]);
@@ -95,9 +121,34 @@ export async function stockLevels(db: Db, stockId: string, itemIds?: string[]): 
     return l;
   };
   for (const m of moves) get(m.itemId, m.unit).movements += signedCenti(String(m.total));
-  for (const d of state.dispatchLines) if (!itemIds || itemIds.includes(d.itemId)) get(d.itemId, d.unit ?? null).dispatched += d.quantity;
+  const day = asOf && todayIST(asOf);
+  for (const d of state.dispatchLines) {
+    if (itemIds && !itemIds.includes(d.itemId)) continue;
+    if (asOf && d.dispatchCreatedAt > asOf && d.dispatchDate >= day!) continue;
+    get(d.itemId, d.unit ?? null).dispatched += d.quantity;
+  }
   for (const l of out.values()) l.inStock = l.movements - l.dispatched;
   return out;
+}
+
+/** When a count was made, by the server's clock; null if the phone didn't say. */
+function countTime(input: StockEntryInput, now: Date): Date | null {
+  if (input.kind !== "count" || !input.countedAt) return null;
+  const counted = Date.parse(input.countedAt);
+  if (Number.isNaN(counted)) throw new LedgerError("INVALID_DATE", `Invalid time: ${input.countedAt}`);
+  const sent = input.sentAt ? Date.parse(input.sentAt) : NaN;
+  const clockError = Number.isNaN(sent) ? 0 : now.getTime() - sent;
+  return new Date(Math.min(counted + clockError, now.getTime()));
+}
+
+/** Items (by unitKey) counted after `at`: that newer count already settles their stock. */
+async function countedSince(db: Db, stockId: string, itemIds: string[], at: Date): Promise<Set<string>> {
+  const rows = await db
+    .select({ id: stockMovements.id, itemId: stockMovements.itemId, unit: stockMovements.unit, reversesId: stockMovements.reversesId, kind: stockMovements.kind, at: stockMovements.countedAt, createdAt: stockMovements.createdAt })
+    .from(stockMovements)
+    .where(and(eq(stockMovements.companyId, stockId), inArray(stockMovements.itemId, itemIds)));
+  const undone = new Set(rows.map((r) => r.reversesId));
+  return new Set(rows.filter((r) => r.kind === "count" && !undone.has(r.id) && (r.at ?? r.createdAt) > at).map((r) => unitKey(r.itemId, r.unit)));
 }
 
 export async function recordStock(db: Db, ctx: Ctx, input: StockEntryInput) {
@@ -111,6 +162,7 @@ export async function recordStock(db: Db, ctx: Ctx, input: StockEntryInput) {
   }));
 
   const stockId = stockOf(ctx);
+  const countedAt = countTime(input, ctx.now ?? new Date());
   return db.transaction(async (tx) => {
     await lockFirm(tx, ctx);
     const firstId = `${input.captureId}-0`;
@@ -122,16 +174,22 @@ export async function recordStock(db: Db, ctx: Ctx, input: StockEntryInput) {
 
     await assertItems(tx, stockId, raw.map((p) => p.itemId));
     const parsed = await resolveUnits(tx, stockId, raw);
-    const levels = await stockLevels(tx, stockId, [...new Set(parsed.map((p) => p.itemId))]);
-    const running = new Map([...levels].map(([k, v]) => [k, v.inStock]));
+    const itemIds = [...new Set(parsed.map((p) => p.itemId))];
+    const inStock = async (asOf?: Date) => new Map([...(await stockLevels(tx, stockId, itemIds, asOf))].map(([k, v]) => [k, v.inStock]));
+    const running = await inStock();
+    // A count is compared with the stock at the time it was made.
+    const atCount = countedAt ? await inStock(countedAt) : running;
+    const newer = countedAt ? await countedSince(tx, stockId, itemIds, countedAt) : new Set<string>();
     const batchId = randomUUID();
     const lines: { itemId: string; unit: string | null; change: number; before: number; after: number }[] = [];
 
     for (const [i, p] of parsed.entries()) {
       const k = unitKey(p.itemId, p.unit);
       const before = running.get(k) ?? 0;
-      const change = input.kind === "count" ? p.q - before : p.q;
+      const change = input.kind !== "count" ? p.q : newer.has(k) ? 0 : p.q - (atCount.get(k) ?? 0);
       running.set(k, before + change);
+      // (The same map when not back-dated; otherwise a repeated line sees this one.)
+      if (atCount !== running) atCount.set(k, (atCount.get(k) ?? 0) + change);
       lines.push({ itemId: p.itemId, unit: p.unit, change, before, after: before + change });
       await tx.insert(stockMovements).values({
         companyId: stockId,
@@ -142,6 +200,7 @@ export async function recordStock(db: Db, ctx: Ctx, input: StockEntryInput) {
         kind: input.kind,
         quantity: centiToDecimal(change),
         counted: input.kind === "count" ? centiToDecimal(p.q) : null,
+        countedAt,
         entryDate: input.date,
         reason: input.reason ?? null,
         channel: input.channel,
@@ -154,6 +213,7 @@ export async function recordStock(db: Db, ctx: Ctx, input: StockEntryInput) {
     }
     await audit(tx, ctx, `stock.${input.kind}`, "stock", batchId, {
       date: input.date,
+      ...(countedAt ? { countedAt: countedAt.toISOString() } : {}),
       reason: input.reason ?? null,
       inputMethod: input.inputMethod,
       lines: lines.map((l) => ({ itemId: l.itemId, unit: l.unit, change: centiToDecimal(l.change), after: centiToDecimal(l.after) })),
@@ -293,7 +353,7 @@ export async function itemStockHistory(db: Db, ctx: Ctx, itemId: string) {
   const userName = new Map(us.map((u) => [u.id, u.name]));
   const reversedIds = new Set(rows.map((r) => r.reversesId).filter(Boolean));
   const events: StockEvent[] = rows.map((r) => ({
-    at: r.createdAt,
+    at: r.countedAt ?? r.createdAt,
     unit: unitLabel(r.unit, it.unit),
     date: r.entryDate,
     kind: r.kind,
