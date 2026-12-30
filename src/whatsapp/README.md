@@ -24,15 +24,20 @@ Meta ──POST /api/whatsapp/webhook──► signature check (X-Hub-Signature-
                                      ▼
 process.ts   group id → firm (unknown group: kept, "unrouted", nothing else)
              sender phone → member (users table) (stranger: "unknown sender" draft, never read)
-             reply quoting a draft + whole reply is "ok/theek hai/👍"   → approve (owner/supervisor)
-             reply starting "nahi/galat/❌"                              → reject, silently
+             reply quoting a draft or its read-back, whole reply "ok/👍" → approve (owner/supervisor):
+                                                                         new parties/items created, then saved
+             short reply starting "nahi/galat/❌"                        → reject, silently
+             any other reply to a pending reading ("nahi, 6 pcs")      → correction: read again, new read-back
              reply to "which party?"                                   → answer for the pick
              obvious chatter ("gm", "🙏", "ok")                         → nothing, no AI call
              photo / voice → downloaded via Meta, kept as attachments, voice transcribed (Sarvam)
              classify.ts (Claude: Haiku for text, Sonnet for photos)
                 order / dispatch  → extraction pipeline (same as the app) → whatsapp_drafts
+                                    → one read-back ("📝 what I read … reply ok"), or, with the
+                                      group's auto-approve on, an owner's/supervisor's order with
+                                      every name known is saved at once and confirmed
                 pending question  → answer.ts (read-only ledger) → one reply
-                unclear           → "needs review" draft
+                unclear           → "needs review" draft, and one line saying it wasn't read
                 chatter           → nothing
              failure → retry 1 min, 5 min, 30 min, 2 h, 12 h → "needs manual entry" draft with the original
                                      │
@@ -55,6 +60,7 @@ in both places is saved once.
 | `classify.ts` | Order / dispatch / pending question / chatter / unclear |
 | `decide.ts` | What counts as an approval or rejection reply; the free chatter filter |
 | `drafts.ts` | Drafts, per-field confidence, approve / reject / expire, billing hook |
+| `readback.ts` | What a draft would save (plan), creating new names on "ok", the read-back message |
 | `answer.ts` | Pending answers and the "which party?" question |
 | `outbound.ts` | One message per cause, bursts sent as one, delivery status |
 | `texts.ts` | Everything the agent says (Hindi / English) |
@@ -68,12 +74,21 @@ in both places is saved once.
 
 - **Nothing written without a person.** Only an owner, or staff marked
   supervisor, can approve by reply. The whole reply must be an approval, and
-  it must quote the message that has the draft. A stray "ok" approves nothing.
-  A draft with a party or item still to pick can only be approved in the app;
-  the agent says so once.
-- **Quiet.** One confirmation per approved entry, sent together when several
-  are approved at once. One answer per question. Nothing when a draft is
-  made, rejected or expires. Plain words, never ids or error codes.
+  it must quote the message that has the draft, or the agent's read-back of
+  it. A stray "ok" approves nothing. On "ok", a party or item the firm doesn't
+  have yet is created (a close name is taken, as the read-back showed). A
+  reading with something missing (no quantity, no party) is not saved: the
+  agent says what is missing, and a reply fills it in. The one exception is
+  **auto-approve**, a per-firm switch in the Inbox (owners only, off by
+  default): an owner's or supervisor's order with every name already known
+  and nothing unclear is saved at once.
+- **Approve in the chat, never the app.** After each reading the agent replies
+  once with what it read (party, items, quantities, which names are new).
+  "ok" saves it; anything else in reply is a correction, read together with the
+  message, and shown again. The sender or an approver may correct.
+- **Quiet.** One read-back per reading, one confirmation per approved entry
+  (sent together when several are approved at once), one answer per question.
+  Nothing when a draft is rejected or expires. Plain words, never ids or error codes.
 - **Never lose a message.** Every signed body is kept unchanged (a trigger
   stops updates and deletes). Every message ends as a draft, an answer, or
   "chatter" in the events table, with its outcome. Failures retry and then

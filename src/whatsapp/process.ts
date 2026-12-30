@@ -21,6 +21,7 @@ import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { attachments, users, whatsappDrafts, whatsappEvents, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { loadCatalog, runExtraction, type PipelineDeps } from "@/extraction";
+import type { ExtractionResult } from "@/extraction/types";
 import { keytermsFor } from "@/extraction/pipeline";
 import { displayScript } from "@/lib/script";
 import { ctxOf } from "@/entries/save-core";
@@ -28,10 +29,10 @@ import type { Classifier, Classification } from "./classify";
 import { MetaError, directChatId, type MetaApi } from "./meta";
 import { readMessage, type GroupMessage } from "./webhook";
 import { obviousChatter, parseDecision } from "./decide";
-import { decideByReply, draftsFromReading, expireDrafts, flaggedDraft, memberAsUser, type NewDraftsInput } from "./drafts";
+import { approveInChat, canApproveByReply, decideByReply, draftsFromReading, draftsQuoted, expireDrafts, flaggedDraft, memberAsUser, rejectDraft, type DraftRow, type NewDraftsInput } from "./drafts";
+import { planFor, readBackText, unclearText } from "./readback";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, queueOutbound } from "./outbound";
-import { texts } from "./texts";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
 
@@ -247,9 +248,14 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     if (decision) {
       const r = await decideByReply(deps.db, { companyId: group.companyId, quoted: msg.replyTo, senderUserId: sender.id, decision, replyMessageId: msg.id });
       if (r.outcome !== "nothing_pending") {
-        if (r.outcome === "needs_app") await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: texts.needsApp(group.language), replyTo: msg.id });
+        // What is still missing, said once, so it can be fixed by replying.
+        if (r.outcome === "needs_app") await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: readBackText(r.blocked, group.language), replyTo: msg.id, meta: { drafts: r.blocked.map((b) => b.draftId) } });
         return { ...routed, outcome: `reply:${r.outcome}` };
       }
+    } else if (!obviousChatter(msg.text)) {
+      // Anything else in reply to a pending reading is a correction ("nahi, 6 pcs", "party Gupta Cloth hai").
+      const quoted = await draftsQuoted(deps.db, group.companyId, msg.replyTo);
+      if (quoted.length) return { ...routed, outcome: await correction(deps, ev, group, sender, input, quoted, msg.text ?? "") };
     }
     const asked = await whichPartyAsked(deps.db, group.companyId, msg.replyTo);
     if (asked) {
@@ -331,6 +337,7 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
 
   if (c.kind === "unclear") {
     await flaggedDraft(deps.db, input, "needs_review");
+    await queueOutbound(deps.db, { ...routed, causeKey: `readback:${ev.id}`, text: unclearText(group.language), replyTo: msg.id });
     return { ...routed, outcome: "needs_review" };
   }
 
@@ -340,7 +347,71 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     throw new RetryLater(`${result.reason}: ${result.message}`);
   }
   const drafts = await draftsFromReading(deps.db, input, c.kind, result, c.confidence);
-  return { ...routed, outcome: `draft:${drafts.length}` };
+  return { ...routed, outcome: await afterReading(deps, ev, group, sender, drafts, input.waMessageId, "draft") };
+}
+
+type Group = typeof whatsappGroups.$inferSelect;
+type Member = typeof users.$inferSelect;
+
+/**
+ * After a reading: with auto-approve on, an owner's or supervisor's order
+ * with every name known is saved at once (and confirmed); otherwise the
+ * agent replies once with what it read, for an "ok" or a correction.
+ */
+async function afterReading(deps: AgentDeps, ev: EventRow, group: Group, sender: Member, drafts: DraftRow[], replyTo: string, label: string): Promise<string> {
+  const routed = { companyId: group.companyId, groupId: group.id };
+  const user = await memberAsUser(deps.db, sender.id);
+  if (!user) throw new GiveUp("sender not found");
+  const catalog = await loadCatalog(deps.db, user.companyId, user.stockId);
+  const plans = drafts.map((d) => planFor(d, catalog));
+  if (group.autoApprove && canApproveByReply(user) && plans.length && plans.every((p) => p.allKnown)) {
+    const r = await approveInChat(deps.db, user, drafts, "auto");
+    if (!r.blocked.length) return `${label}:${drafts.length}:auto`;
+    // Something didn't save after all (e.g. more sent than pending): shown for a person, like any reading.
+    await queueOutbound(deps.db, { ...routed, causeKey: `readback:${ev.id}`, text: readBackText(r.blocked, group.language), replyTo, meta: { drafts: r.blocked.map((b) => b.draftId) } });
+    return `${label}:${drafts.length}`;
+  }
+  await queueOutbound(deps.db, { ...routed, causeKey: `readback:${ev.id}`, text: readBackText(plans, group.language), replyTo, meta: { drafts: drafts.map((d) => d.id) } });
+  return `${label}:${drafts.length}`;
+}
+
+/**
+ * A correction to a reading, by the person who sent it or an approver:
+ * the message is read again with the correction, the old reading is set
+ * aside (rejected, "corrected"), and the agent shows the new one.
+ */
+async function correction(deps: AgentDeps, ev: EventRow, group: Group, sender: Member, input: NewDraftsInput, quoted: DraftRow[], said: string): Promise<string> {
+  const user = await memberAsUser(deps.db, sender.id);
+  if (!user) throw new GiveUp("sender not found");
+  if (!canApproveByReply(user) && !quoted.every((d) => d.senderUserId === user.userId)) return "reply:correction_not_allowed";
+  const first = quoted[0];
+  const before = first.result as ExtractionResult;
+  const read = before.ok ? (before.summaryFull ?? before.summary) : null;
+  const text = [first.sourceText && `Message: ${first.sourceText}`, read && `Read as: ${read}`, `Correction: ${said.trim()}`].filter(Boolean).join("\n");
+
+  const readers = deps.readers({ companyId: group.companyId, userId: sender.id, captureId: `wa-${input.waMessageId}`.slice(0, 80) });
+  const catalog = await loadCatalog(deps.db, user.companyId, user.stockId);
+  let kind: "order" | "dispatch" | null = first.kind === "dispatch" ? "dispatch" : first.kind === "order" ? "order" : null;
+  if (!kind) {
+    const c = await readers.classifier.classify({ text, image: null, fromVoice: false }, AbortSignal.timeout(readers.reading.timeoutMs ?? 45_000)).catch((e) => {
+      throw new RetryLater(`classify: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    kind = c.kind === "dispatch" ? "dispatch" : "order";
+  }
+  const result = await runExtraction(readers.reading, { kind, catalog, lang: group.language, text, transcript: null });
+  if (!result.ok) {
+    if (result.reason === "not_configured" || result.reason === "empty_input") throw new GiveUp(`${result.reason}: ${result.message}`);
+    throw new RetryLater(`${result.reason}: ${result.message}`);
+  }
+  for (const d of quoted) await rejectDraft(deps.db, d, user, `corrected: ${said.trim()}`.slice(0, 500), "reply");
+  const drafts = await draftsFromReading(
+    deps.db,
+    { ...input, sourceText: [first.sourceText, said.trim()].filter(Boolean).join("\n"), imageAttachmentId: first.imageAttachmentId, audioAttachmentId: first.audioAttachmentId, inputMethod: first.inputMethod },
+    kind,
+    result,
+    1,
+  );
+  return afterReading(deps, ev, group, sender, drafts, input.waMessageId, "corrected");
 }
 
 /**

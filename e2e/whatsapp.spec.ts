@@ -35,7 +35,7 @@ test("a group order becomes an Inbox draft; saving it posts one confirmation", a
     .poll(async () => {
       const r = (await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat;
       // Replies to this message only: an earlier run can have the same quantity.
-      return r.chat.filter((m) => m.agent && m.replyTo === msgId).length;
+      return r.chat.filter((m) => m.agent && m.replyTo === msgId && m.text.startsWith("✅")).length;
     })
     .toBe(1);
   await page.goto("/inbox");
@@ -53,14 +53,31 @@ test("a dispatch approved by the owner's reply is saved and confirmed with the b
   let chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
   expect(chat.find((m) => m.id === sentId)?.outcome).toMatch(/^draft/);
   // Count only the agent's replies to this dispatch: the first test's order can also say "Probe Cloth 4 pcs".
-  expect(chat.filter((m) => m.agent && m.replyTo === sentId)).toHaveLength(0);
+  expect(chat.filter((m) => m.agent && m.replyTo === sentId && m.text.startsWith("✅"))).toHaveLength(0);
+  // What the agent read is shown once, for an "ok" or a correction.
+  expect(chat.filter((m) => m.agent && m.replyTo === sentId && m.text.startsWith("📝"))).toHaveLength(1);
 
   await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{owner}", text: "👍", replyTo: sentId } } });
   chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
-  const confirmations = chat.filter((m) => m.agent && m.replyTo === sentId);
+  const confirmations = chat.filter((m) => m.agent && m.replyTo === sentId && m.text.startsWith("✅"));
   expect(confirmations).toHaveLength(1);
   // Hindi group: "✅ Gupta Traders: Probe Cloth 4 pcs भेजा, N pcs बाकी".
   expect(confirmations[0].text).toMatch(/^✅ Gupta Traders: Probe Cloth 4 pcs भेजा, \d+ pcs बाकी$/);
+});
+
+test("a new party is approved from the chat alone: ok to the agent's read-back creates it and saves", async ({ page, seed }) => {
+  // Letters only, two words: how the test reader finds a party it doesn't know.
+  const name = `Chat ${Array.from({ length: 6 }, () => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]).join("").replace(/^./, (c) => c.toUpperCase())}`;
+  const msg = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `${name} ko Probe Cloth 2 pcs bhejna hai` } } });
+  const [msgId] = ((await msg.json()) as { ids: string[] }).ids;
+  let chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
+  const readBack = chat.find((m) => m.agent && m.replyTo === msgId && m.text.startsWith("📝"));
+  expect(readBack?.text).toContain(name);
+  await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{owner}", text: "ok", replyTo: readBack!.id } } });
+  chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
+  expect(chat.filter((m) => m.agent && m.replyTo === msgId && m.text.startsWith("✅"))).toHaveLength(1);
+  await page.goto("/orders");
+  await expect(page.getByText(name).first()).toBeVisible();
 });
 
 test("the webhook: Meta's handshake, and anything unsigned is refused and not stored", async ({ request }) => {

@@ -21,13 +21,17 @@ import { saveEntryWith } from "@/entries/save-core";
 import { matchMention } from "@/extraction/matcher";
 import type { ClaudeModel } from "@/extraction/claude";
 import type { ExtractionResult } from "@/extraction/types";
+import { READBACK_MARK } from "@/whatsapp/readback";
 
-/** The simulator, recording what the agent says. */
+/** The simulator, recording what the agent says: read-backs ("📝 what I read, reply ok") apart from everything else. */
 class RecordingMeta extends SimulatorMeta {
   direct: { phone: string; text: string; replyTo: string | null }[] = [];
+  readBacks: { to: string; text: string; replyTo: string | null; id: string }[] = [];
   async sendDirectText(phone: string, text: string, replyTo?: string | null) {
-    this.direct.push({ phone, text, replyTo: replyTo ?? null });
-    return super.sendDirectText(phone, text, replyTo);
+    const r = await super.sendDirectText(phone, text, replyTo);
+    if (text.startsWith(READBACK_MARK)) this.readBacks.push({ to: phone, text, replyTo: replyTo ?? null, id: r.messageId });
+    else this.direct.push({ phone, text, replyTo: replyTo ?? null });
+    return r;
   }
   sent: { group: string; text: string; replyTo: string | null; id: string }[] = [];
   failNext = 0;
@@ -37,7 +41,8 @@ class RecordingMeta extends SimulatorMeta {
       throw new Error("network down");
     }
     const r = await super.sendGroupText(group, text, replyTo);
-    this.sent.push({ group, text, replyTo: replyTo ?? null, id: r.messageId });
+    if (text.startsWith(READBACK_MARK)) this.readBacks.push({ to: group, text, replyTo: replyTo ?? null, id: r.messageId });
+    else this.sent.push({ group, text, replyTo: replyTo ?? null, id: r.messageId });
     return r;
   }
 }
@@ -231,7 +236,7 @@ describe("messages into drafts", () => {
     await group(co.company.id);
   });
 
-  it("a Hinglish order becomes a draft, nothing is saved and nothing is said", async () => {
+  it("a Hinglish order becomes a draft, nothing is saved, and the agent says once what it read", async () => {
     await post({ group: GROUP, from: STAFF, text: "Sharma ko D-4012 20 pcs bhejna hai, Cotton Poplin 15 meter" });
     const [d] = await drafts();
     expect(d).toMatchObject({ kind: "order", state: "pending", flag: null, inputMethod: "text", senderPhone: STAFF });
@@ -244,6 +249,11 @@ describe("messages into drafts", () => {
     expect(r.entries[0].readyToConfirm).toBe(true);
     expect(await db.select().from(s.orders)).toHaveLength(0);
     expect(meta.sent).toHaveLength(0);
+    expect(meta.readBacks).toHaveLength(1);
+    expect(meta.readBacks[0].text).toContain("Sharma Textiles");
+    expect(meta.readBacks[0].text).toContain("D-4012 20 pcs");
+    expect(meta.readBacks[0].text).toContain('Reply "ok"');
+    expect(meta.readBacks[0].replyTo).toBe(d.waMessageId);
   });
 
   it("a voice note is kept, heard and read", async () => {
@@ -367,11 +377,82 @@ describe("approving", () => {
     expect((await drafts())[0].state).toBe("approved");
   });
 
-  it("a draft with a party or item to pick can't be approved by reply: one pointer to the app", async () => {
+  it("a new party is shown as new, and \"ok\" creates it and saves the order: no app needed", async () => {
     const order = await post({ group: GROUP, from: STAFF, text: "Verma Cloth ko D-4012 8 pcs bhejna hai" });
+    expect(meta.readBacks[0].text).toContain("Verma Cloth (new party)");
+    // "ok" to the agent's read-back works the same as "ok" to the order message.
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
+    expect((await drafts())[0].state).toBe("approved");
+    const [p] = await db.select().from(s.parties).where(eq(s.parties.name, "Verma Cloth"));
+    expect(p).toBeTruthy();
+    const [o] = await db.select().from(s.orders);
+    const [rev] = await db.select().from(s.orderRevisions).where(eq(s.orderRevisions.orderId, o.id));
+    expect(rev.partyId).toBe(p.id);
+    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Verma Cloth: D-4012 8 pcs ordered, 8 pcs pending"]);
+    expect(order.id).toBe(meta.sent[0].replyTo);
+  });
+
+  it("a new item is created with the unit said", async () => {
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko Silk Saree 4 pcs bhejna hai" });
+    expect(meta.readBacks[0].text).toContain("Silk Saree (new item) 4 pcs");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
+    const [it] = await db.select().from(s.items).where(eq(s.items.name, "Silk Saree"));
+    expect(it).toMatchObject({ unit: "pcs" });
+    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: Silk Saree 4 pcs ordered, 4 pcs pending"]);
+  });
+
+  it("a reply that isn't ok or no is a correction: read again, shown again, saved only on ok", async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: OWNER, text: "nahi, 6 pcs", replyTo: meta.readBacks[0].id });
+    const ds = await drafts();
+    expect(ds.map((d) => [d.state, d.reason?.startsWith("corrected") ?? false])).toEqual([
+      ["rejected", true],
+      ["pending", false],
+    ]);
+    expect(meta.readBacks).toHaveLength(2);
+    expect(meta.readBacks[1].text).toContain("D-4012 6 pcs");
+    expect(await db.select().from(s.orders)).toHaveLength(0);
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[1].id });
+    expect((await drafts())[1].state).toBe("approved");
+    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: D-4012 6 pcs ordered, 6 pcs pending"]);
+    // The first message has nothing pending any more.
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: order.id });
+    expect(await db.select().from(s.orders)).toHaveLength(1);
+  });
+
+  it("only the sender or an approver may correct", async () => {
+    await post({ group: GROUP, from: OWNER, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: VIEWER, text: "9 pcs", replyTo: meta.readBacks[0].id });
+    expect((await drafts()).map((d) => d.state)).toEqual(["pending"]);
+    expect(meta.readBacks).toHaveLength(1);
+  });
+
+  it("missing details are asked for in the chat, and a correction fills them", async () => {
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 bhejna hai" });
+    expect(meta.readBacks[0].text).toContain("Not clear: how many");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
     expect((await drafts())[0].state).toBe("pending");
-    expect(meta.sent.map((m) => m.text)).toEqual(["The party or an item isn't clear. Please check it in the app's Inbox and save it there."]);
+    expect(await db.select().from(s.orders)).toHaveLength(0);
+    await post({ group: GROUP, from: OWNER, text: "3 pcs", replyTo: meta.readBacks[0].id });
+    const last = meta.readBacks.at(-1)!;
+    expect(last.text).toContain("D-4012 3 pcs");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: last.id });
+    expect(await db.select().from(s.orders)).toHaveLength(1);
+  });
+
+  it("auto-approve (off by default): an owner's order with every name known is saved at once", async () => {
+    await post({ group: GROUP, from: OWNER, text: "Gupta Traders ko D-4012 2 pcs bhejna hai" });
+    expect(await db.select().from(s.orders)).toHaveLength(0);
+    await db.update(s.whatsappGroups).set({ autoApprove: true });
+    await post({ group: GROUP, from: OWNER, text: "Gupta Traders ko D-4012 3 pcs bhejna hai" });
+    expect(await db.select().from(s.orders)).toHaveLength(1);
+    expect((await drafts())[1]).toMatchObject({ state: "approved", decidedVia: "auto" });
+    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: D-4012 3 pcs ordered, 3 pcs pending"]);
+    // Not from staff, and not with a new name: those still wait for "ok".
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 4 pcs bhejna hai" });
+    await post({ group: GROUP, from: OWNER, text: "Verma Cloth ko D-4012 1 pcs bhejna hai" });
+    expect(await db.select().from(s.orders)).toHaveLength(1);
+    expect(meta.readBacks).toHaveLength(3);
   });
 
   it("rejecting by reply says nothing and records who and why", async () => {

@@ -8,7 +8,7 @@
  */
 import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import type { Db } from "@/db/types";
-import { auditLog, companies, users, whatsappDrafts, whatsappGroups } from "@/db/schema";
+import { auditLog, companies, users, whatsappDrafts, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import type { SessionUser } from "@/auth/login";
 import { emptyDraft } from "@/extraction/draft";
 import type { MatchResult } from "@/extraction/matcher";
@@ -18,8 +18,10 @@ import { buildShareWith, saveEntryWith, type SaveBody } from "@/entries/save-cor
 import { LedgerError } from "@/lib/errors";
 import type { InputMethod } from "@/ledger/service";
 import { todayIST } from "@/lib/dates";
+import { loadCatalog } from "@/extraction/catalog";
 import { queueOutbound } from "./outbound";
 import { texts } from "./texts";
+import { planFor, settleDraft, type Plan } from "./readback";
 
 export type DraftRow = typeof whatsappDrafts.$inferSelect;
 export type DraftFlag = "needs_review" | "needs_manual" | "unknown_sender";
@@ -195,7 +197,7 @@ export async function afterDraftSaved(
   db: Db,
   draft: DraftRow,
   approver: SessionUser,
-  saved: { body: SaveBody; entityId: string | null; via: "app" | "reply" },
+  saved: { body: SaveBody; entityId: string | null; via: "app" | "reply" | "auto" },
 ): Promise<boolean> {
   const edited = saved.via === "app" && wasEdited(draft, saved.body);
   const now = new Date();
@@ -226,50 +228,88 @@ export async function afterDraftSaved(
 export type ReplyOutcome = "approved" | "needs_app" | "rejected" | "unauthorized" | "nothing_pending";
 
 /**
- * A reply in the group quoting a message that has drafts. Only owners and
- * supervisors decide; a draft that still needs a party or item picked can
- * only be approved in the app.
+ * The pending drafts a reply is about: those of the message it quotes, or,
+ * when it quotes the agent's read-back, the drafts that read-back showed.
  */
-export async function decideByReply(db: Db, opts: { companyId: string; quoted: string; senderUserId: string; decision: { action: "approve" } | { action: "reject"; reason: string }; replyMessageId: string }): Promise<{ outcome: ReplyOutcome; saved: number }> {
-  const drafts = await db
-    .select()
-    .from(whatsappDrafts)
-    .where(and(eq(whatsappDrafts.companyId, opts.companyId), eq(whatsappDrafts.waMessageId, opts.quoted), eq(whatsappDrafts.state, "pending")))
-    .orderBy(whatsappDrafts.entryIndex);
-  if (!drafts.length) return { outcome: "nothing_pending", saved: 0 };
-  const approver = await memberAsUser(db, opts.senderUserId);
-  if (!approver || approver.companyId !== opts.companyId || !canApproveByReply(approver)) {
-    // Recorded on the first draft, so the admin and the owner can see who tried.
-    if (approver)
-      await db.insert(auditLog).values({ companyId: opts.companyId, userId: approver.userId, action: "whatsapp.denied", entityType: "whatsapp_draft", entityId: drafts[0].id, details: { action: opts.decision.action, message: opts.replyMessageId } });
-    return { outcome: "unauthorized", saved: 0 };
-  }
+export async function draftsQuoted(db: Db, companyId: string, quoted: string): Promise<DraftRow[]> {
+  const pending = (ids: { waMessageId?: string; draftIds?: string[] }) =>
+    db
+      .select()
+      .from(whatsappDrafts)
+      .where(
+        and(
+          eq(whatsappDrafts.companyId, companyId),
+          eq(whatsappDrafts.state, "pending"),
+          ids.waMessageId ? eq(whatsappDrafts.waMessageId, ids.waMessageId) : inArray(whatsappDrafts.id, ids.draftIds!),
+        ),
+      )
+      .orderBy(whatsappDrafts.createdAt, whatsappDrafts.entryIndex);
+  const direct = await pending({ waMessageId: quoted });
+  if (direct.length) return direct;
+  const said = await db
+    .select({ meta: whatsappOutbound.meta })
+    .from(whatsappOutbound)
+    .where(and(eq(whatsappOutbound.companyId, companyId), eq(whatsappOutbound.waMessageId, quoted)));
+  const ids = said.flatMap((r) => (r.meta as { drafts?: string[] } | null)?.drafts ?? []).filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  return ids.length ? pending({ draftIds: ids }) : [];
+}
 
-  if (opts.decision.action === "reject") {
-    for (const d of drafts) await rejectDraft(db, d, approver, opts.decision.reason, "reply");
-    return { outcome: "rejected", saved: 0 };
-  }
-
+/**
+ * Save these drafts as the approver, from the chat: new parties and items
+ * are created, then each goes through the app's save. Drafts that still need
+ * something (no quantity, no party) are left pending and returned as plans,
+ * so the agent can say what is missing.
+ */
+export async function approveInChat(db: Db, approver: SessionUser, drafts: DraftRow[], via: "reply" | "auto"): Promise<{ saved: number; blocked: Plan[] }> {
+  const catalog = await loadCatalog(db, approver.companyId, approver.stockId);
   let saved = 0;
-  let needsApp = false;
+  const blocked: Plan[] = [];
   for (const d of drafts) {
-    const body = bodyFromDraft(d);
-    const ready = body && (d.result as Extract<ExtractionResult, { ok: true }>).entries[0].readyToConfirm && !d.flag;
-    if (!body || !ready) {
-      needsApp = true;
+    const plan = planFor(d, catalog);
+    const settled = plan.blockers.length ? null : await settleDraft(db, approver, d, plan);
+    const body = settled && bodyFromDraft(settled);
+    if (!body) {
+      blocked.push(plan.blockers.length ? plan : { ...plan, blockers: ["unclear"] });
       continue;
     }
     try {
       const { result } = await saveEntryWith(db, approver, d.kind as "order" | "dispatch", body, { channel: "whatsapp" });
       const entityId = "orderId" in result ? result.orderId : "dispatchId" in result ? result.dispatchId : null;
-      if (await afterDraftSaved(db, d, approver, { body, entityId, via: "reply" })) saved++;
+      if (await afterDraftSaved(db, d, approver, { body, entityId, via })) saved++;
     } catch (e) {
       // e.g. a dispatch of more than is pending: a person has to look at it in the app.
-      if (e instanceof LedgerError) needsApp = true;
+      if (e instanceof LedgerError) blocked.push({ ...plan, blockers: ["unclear"] });
       else throw e;
     }
   }
-  return { outcome: needsApp ? "needs_app" : "approved", saved };
+  return { saved, blocked };
+}
+
+/**
+ * A reply in the group quoting a message that has drafts (or the agent's
+ * read-back of it). Only owners and supervisors decide.
+ */
+export async function decideByReply(
+  db: Db,
+  opts: { companyId: string; quoted: string; senderUserId: string; decision: { action: "approve" } | { action: "reject"; reason: string }; replyMessageId: string },
+): Promise<{ outcome: ReplyOutcome; saved: number; blocked: Plan[] }> {
+  const drafts = await draftsQuoted(db, opts.companyId, opts.quoted);
+  if (!drafts.length) return { outcome: "nothing_pending", saved: 0, blocked: [] };
+  const approver = await memberAsUser(db, opts.senderUserId);
+  if (!approver || approver.companyId !== opts.companyId || !canApproveByReply(approver)) {
+    // Recorded on the first draft, so the admin and the owner can see who tried.
+    if (approver)
+      await db.insert(auditLog).values({ companyId: opts.companyId, userId: approver.userId, action: "whatsapp.denied", entityType: "whatsapp_draft", entityId: drafts[0].id, details: { action: opts.decision.action, message: opts.replyMessageId } });
+    return { outcome: "unauthorized", saved: 0, blocked: [] };
+  }
+
+  if (opts.decision.action === "reject") {
+    for (const d of drafts) await rejectDraft(db, d, approver, opts.decision.reason, "reply");
+    return { outcome: "rejected", saved: 0, blocked: [] };
+  }
+
+  const r = await approveInChat(db, approver, drafts, "reply");
+  return { outcome: r.blocked.length ? "needs_app" : "approved", ...r };
 }
 
 export async function rejectDraft(db: Db, d: DraftRow, by: SessionUser, reason: string | null, via: "app" | "reply") {

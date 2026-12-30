@@ -68,9 +68,28 @@ export class FakeClassifier implements Classifier {
 const UNITS: Record<string, string> = { pcs: "pcs", pc: "pcs", piece: "pcs", pieces: "pcs", peace: "pcs", nag: "nag", dabba: "dabba", dabbe: "dabba", bora: "bora", than: "thaan", thaan: "thaan", meter: "meter", mtr: "meter", m: "meter" };
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
-/** Reads fixture text: "Sharma ko D-4012 20 pcs bhejna hai, Cotton Poplin 15 meter". */
+/**
+ * Reads fixture text: "Sharma ko D-4012 20 pcs bhejna hai, Cotton Poplin 15 meter".
+ * A chat correction comes as "Message: …\nRead as: …\nCorrection: 6 pcs": the
+ * message is read, then the correction's items replace its lines, or a bare
+ * quantity replaces the quantity of a one-line entry.
+ */
 export class FakeExtractor implements Extractor {
   async extract(req: ExtractorRequest): Promise<ModelOutput> {
+    const fix = /^Correction: (.*)$/m.exec(req.text ?? "")?.[1] ?? null;
+    if (fix !== null) {
+      const message = /^Message: (.*)$/m.exec(req.text ?? "")?.[1] ?? "";
+      const base = await this.extract({ ...req, text: message });
+      const own = await this.extract({ ...req, text: fix });
+      const e = base.entries[0];
+      if (!e) return own;
+      const lines = own.entries[0]?.lines.length ? own.entries[0].lines : e.lines;
+      const q = /(\d+(?:\.\d{1,2})?)\s*([\p{L}]+)?/u.exec(fix);
+      if (!own.entries[0]?.lines.length && q && lines.length === 1) lines[0] = { ...lines[0], quantity: Number(q[1]), quantity_as_written: q[0].trim(), unit: q[2] ? (UNITS[q[2].toLowerCase()] ?? lines[0].unit) : lines[0].unit };
+      const party = own.entries[0]?.party && own.entries[0].lines.length === 0 && /party/i.test(fix) ? own.entries[0].party : e.party;
+      const summary = party ? `${party.as_written}: ${lines.map((l) => `${l.item.as_written} ${l.quantity ?? "?"}`).join(", ")}` : "";
+      return { ...base, entries: [{ ...e, party, lines, summary }], summary, summary_full: summary };
+    }
     const text = [req.text, req.image ? fixtureWords(req.image.data) : null].filter(Boolean).join("\n");
     const lower = ` ${text.toLowerCase()} `;
     const mention = (s: string, guess: string | null = null) => ({ as_written: s, latin: s, catalog_guess: guess });
@@ -98,7 +117,9 @@ export class FakeExtractor implements Extractor {
         .filter((n) => norm(n).length >= 3 && norm(seg).includes(norm(n)))
         .sort((a, b) => norm(b).length - norm(a).length);
       const code = /\b([A-Z]-?\d{3,5})\b/.exec(seg)?.[1];
-      const name = hits[0] ?? code;
+      // A name the firm doesn't have yet: capitalised words just before a quantity ("Silk Saree 4 pcs").
+      const fresh = /(?:^|\s)([A-Z][\p{L}]+(?:\s[A-Z][\p{L}]+)*)\s+\d/u.exec(seg)?.[1];
+      const name = hits[0] ?? code ?? (fresh && (!party || !fresh.toLowerCase().includes(party.as_written.toLowerCase())) ? fresh : undefined);
       if (!name) continue;
       const rest = seg.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"), "i"), " ");
       const q = /(\d+(?:\.\d{1,2})?)\s*([\p{L}]+)?/u.exec(rest);

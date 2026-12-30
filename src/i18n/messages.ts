@@ -79,6 +79,8 @@ const en = {
     recent: "Done recently",
     photo: "Photo of a slip",
     voice: "Voice note",
+    autoTitle: "Save my clear orders without asking",
+    autoHelp: "When an owner or supervisor sends an order and every party and item is already known, the agent saves it at once. Everything else still waits for an \"ok\" in the chat.",
   },
   inbox: {
     title: "Inbox",
@@ -1056,6 +1058,8 @@ const hi: Messages = {
     recent: "हाल में हुए",
     photo: "पर्ची की फोटो",
     voice: "वॉइस नोट",
+    autoTitle: "साफ़ ऑर्डर बिना पूछे सेव करें",
+    autoHelp: "मालिक या सुपरवाइज़र ऑर्डर भेजे और हर पार्टी व माल पहले से हो, तो एजेंट तुरंत सेव कर देगा। बाकी सब चैट में \"ok\" का इंतज़ार करेगा।",
   },
   inbox: {
     title: "इनबॉक्स",
