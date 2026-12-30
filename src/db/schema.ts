@@ -641,6 +641,8 @@ export const billRevisions = pgTable(
   (t) => [
     uniqueIndex("bill_revisions_bill_rev_uq").on(t.billId, t.rev),
     index("bill_revisions_company_party_idx").on(t.companyId, t.partyId),
+    // Not unique: a bill's revisions share its number. A trigger (0018) keeps a number to one bill per firm.
+    index("bill_revisions_company_number_idx").on(t.companyId, t.number),
   ],
 );
 
