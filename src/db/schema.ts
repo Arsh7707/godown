@@ -242,6 +242,8 @@ export const orderRevisions = pgTable(
   (t) => [
     uniqueIndex("order_revisions_order_rev_uq").on(t.orderId, t.rev),
     index("order_revisions_company_party_idx").on(t.companyId, t.partyId),
+    index("order_revisions_company_order_rev_idx").on(t.companyId, t.orderId, t.rev.desc()),
+    index("order_revisions_company_date_idx").on(t.companyId, t.orderDate),
   ],
 );
 
@@ -279,7 +281,7 @@ export const orderLineVersions = pgTable(
     /** Packing unit as said (nag, dabba, bora…); null = the item's own unit. No conversion. */
     unit: text("unit"),
   },
-  (t) => [uniqueIndex("order_line_versions_rev_line_uq").on(t.orderRevisionId, t.orderLineId)],
+  (t) => [uniqueIndex("order_line_versions_rev_line_uq").on(t.orderRevisionId, t.orderLineId), index("order_line_versions_order_line_idx").on(t.orderLineId)],
 );
 
 // ---------------------------------------------------------------- dispatches
@@ -326,6 +328,8 @@ export const dispatchRevisions = pgTable(
   (t) => [
     uniqueIndex("dispatch_revisions_dispatch_rev_uq").on(t.dispatchId, t.rev),
     index("dispatch_revisions_company_party_idx").on(t.companyId, t.partyId),
+    index("dispatch_revisions_company_dispatch_rev_idx").on(t.companyId, t.dispatchId, t.rev.desc()),
+    index("dispatch_revisions_company_date_idx").on(t.companyId, t.dispatchDate),
   ],
 );
 

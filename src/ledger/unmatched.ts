@@ -22,7 +22,7 @@ import { daysBetween, todayIST } from "@/lib/dates";
 import { unitKey, unitLabel } from "@/lib/units";
 import { randomUUID } from "node:crypto";
 import { balance, fifoCompare, unmatched, type DispatchLineState } from "./domain";
-import { loadState } from "./state";
+import { loadDispatchLines, loadLines } from "./state";
 import { audit, createOrder, lockFirm, stockOf, type Ctx } from "./service";
 
 const OK = "dispatch.unmatched.ok";
@@ -72,10 +72,10 @@ export interface UnmatchedParty {
 /** Everything unmatched, by party; "marked OK" lines separately. */
 export async function unmatchedOverview(db: Db, ctx: Ctx): Promise<{ open: UnmatchedParty[]; dismissed: UnmatchedParty[]; count: number }> {
   const today = todayIST(ctx.now);
-  const [state, ok] = await Promise.all([loadState(db, ctx.companyId), dismissedLines(db, ctx.companyId)]);
-  const pending = state.dispatchLines.filter((d) => unmatched(d) > 0);
+  const [pending, ok] = await Promise.all([loadDispatchLines(db, ctx.companyId, { unmatchedOnly: true }), dismissedLines(db, ctx.companyId)]);
   if (!pending.length) return { open: [], dismissed: [], count: 0 };
-  const [ps, its, us] = await Promise.all([
+  const [lines, ps, its, us] = await Promise.all([
+    loadLines(db, ctx.companyId, { openOnly: true }),
     db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId)),
     db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx))),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.companyId, ctx.companyId)),
@@ -85,7 +85,7 @@ export async function unmatchedOverview(db: Db, ctx: Ctx): Promise<{ open: Unmat
   const userName = new Map(us.map((u) => [u.id, u.name]));
 
   // Suggestions share the open balances: two unmatched lines never both get the same order quantity.
-  const openLines = state.lines.filter((l) => balance(l) > 0).sort(fifoCompare);
+  const openLines = lines.sort(fifoCompare);
   const left = new Map(openLines.map((l) => [l.orderLineId, balance(l)]));
   const sorted = [...pending].sort((a, b) => a.dispatchDate.localeCompare(b.dispatchDate) || a.dispatchCreatedAt.getTime() - b.dispatchCreatedAt.getTime());
 
@@ -141,14 +141,13 @@ export async function unmatchedOverview(db: Db, ctx: Ctx): Promise<{ open: Unmat
 
 /** Number of open (not marked OK) unmatched dispatch lines, for badges and the morning reminder. */
 export async function unmatchedCount(db: Db, companyId: string): Promise<{ lines: number; dispatches: number }> {
-  const [state, ok] = await Promise.all([loadState(db, companyId), dismissedLines(db, companyId)]);
-  const open = state.dispatchLines.filter((d) => unmatched(d) > 0 && !ok.has(d.dispatchLineId));
+  const [waiting, ok] = await Promise.all([loadDispatchLines(db, companyId, { unmatchedOnly: true }), dismissedLines(db, companyId)]);
+  const open = waiting.filter((d) => !ok.has(d.dispatchLineId));
   return { lines: open.length, dispatches: new Set(open.map((d) => d.dispatchId)).size };
 }
 
 async function currentLine(tx: Db, ctx: Ctx, dispatchLineId: string) {
-  const state = await loadState(tx, ctx.companyId);
-  const d = state.dispatchLines.find((x) => x.dispatchLineId === dispatchLineId);
+  const [d] = await loadDispatchLines(tx, ctx.companyId, { dispatchLineIds: [dispatchLineId] });
   if (!d) throw new LedgerError("NOT_FOUND", "Dispatch line not found or not current");
   return d;
 }
@@ -184,16 +183,16 @@ export async function reopenUnmatched(db: Db, ctx: Ctx, dispatchLineId: string) 
  */
 export async function orderFromUnmatched(db: Db, ctx: Ctx, partyId: string, dispatchLineIds: string[], captureId: string = randomUUID()) {
   if (!dispatchLineIds.length) throw new LedgerError("NO_LINES", "Pick at least one line");
-  const state = await loadState(db, ctx.companyId, { partyId });
-  const chosen = state.dispatchLines.filter((d) => dispatchLineIds.includes(d.dispatchLineId) && unmatched(d) > 0);
+  const waiting = await loadDispatchLines(db, ctx.companyId, { partyId, unmatchedOnly: true });
+  const chosen = waiting.filter((d) => dispatchLineIds.includes(d.dispatchLineId));
   if (chosen.length !== new Set(dispatchLineIds).size) throw new LedgerError("NOT_FOUND", "Some lines are no longer unmatched");
   // The new order takes unmatched goods oldest first; size it on everything unmatched
   // for those items, so it settles exactly them (and nothing is left half-matched).
   const keys = new Set(chosen.map((d) => unitKey(d.itemId, d.unit)));
   const qty = new Map<string, { itemId: string; unit: string | null; q: number }>();
-  for (const d of state.dispatchLines) {
+  for (const d of waiting) {
     const k = unitKey(d.itemId, d.unit);
-    if (!keys.has(k) || unmatched(d) <= 0) continue;
+    if (!keys.has(k)) continue;
     const cur = qty.get(k) ?? { itemId: d.itemId, unit: d.unit ?? null, q: 0 };
     cur.q += unmatched(d);
     qty.set(k, cur);

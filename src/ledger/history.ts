@@ -2,14 +2,15 @@
  * History: everything entered for one day (by the date on the entry), so a
  * past day can be checked, added to, or corrected.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@/db/types";
-import { dispatchLines, dispatches, items, orderLineVersions, orders, parties, stockMovements, users } from "@/db/schema";
+import { dispatchLines, dispatchRevisions, dispatches, items, orderLineVersions, orderRevisions, orders, parties, stockMovements, users } from "@/db/schema";
 import { formatQty, toCenti } from "@/lib/qty";
 import { unitLabel } from "@/lib/units";
 import { canChange, stockOf, type Ctx } from "./service";
 import { poolFirms } from "@/stock/service";
-import { currentDispatchRevisions, currentOrderRevisions } from "./state";
+import { currentDispatchRevisions, currentOrderRevisions, isCurrentDispatch, isCurrentOrder } from "./state";
 
 export interface DayEntry {
   kind: "order" | "dispatch" | "receipt" | "count" | "adjustment" | "reversal";
@@ -27,12 +28,15 @@ export interface DayEntry {
   href: string;
 }
 
+/** The entry an undo row takes back. */
+const undone = alias(stockMovements, "undone");
+
 const signed = (q: string) => (q.startsWith("-") ? -toCenti(q.slice(1)) : toCenti(q));
 
 export async function dayEntries(db: Db, ctx: Ctx, date: string): Promise<DayEntry[]> {
   const [oRevs, dRevs, moves, ps, its, us] = await Promise.all([
-    currentOrderRevisions(db, ctx.companyId).then((r) => r.filter((x) => x.orderDate === date)),
-    currentDispatchRevisions(db, ctx.companyId).then((r) => r.filter((x) => x.dispatchDate === date)),
+    currentOrderRevisions(db, ctx.companyId, undefined, date),
+    currentDispatchRevisions(db, ctx.companyId, undefined, date),
     db.select().from(stockMovements).where(and(eq(stockMovements.companyId, stockOf(ctx)), eq(stockMovements.entryDate, date))),
     db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId)),
     db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx))),
@@ -45,11 +49,14 @@ export async function dayEntries(db: Db, ctx: Ctx, date: string): Promise<DayEnt
   const line = (itemId: string, qty: number, unit: string | null, sign = false) =>
     `${item.get(itemId)?.name ?? "?"} ${sign && qty > 0 ? "+" : ""}${qty < 0 ? "−" : ""}${formatQty(Math.abs(qty))} ${unitLabel(unit, item.get(itemId)?.unit ?? "")}`;
 
+  // The day's current revisions, joined rather than listed by id.
+  const ofOrders = and(eq(orderRevisions.companyId, ctx.companyId), eq(orderRevisions.orderDate, date), isCurrentOrder(db));
+  const ofDispatches = and(eq(dispatchRevisions.companyId, ctx.companyId), eq(dispatchRevisions.dispatchDate, date), isCurrentDispatch(db));
   const [oLines, oHeads, dLines, dHeads] = await Promise.all([
-    oRevs.length ? db.select().from(orderLineVersions).where(inArray(orderLineVersions.orderRevisionId, oRevs.map((r) => r.id))) : [],
-    oRevs.length ? db.select().from(orders).where(inArray(orders.id, oRevs.map((r) => r.orderId))) : [],
-    dRevs.length ? db.select().from(dispatchLines).where(inArray(dispatchLines.dispatchRevisionId, dRevs.map((r) => r.id))) : [],
-    dRevs.length ? db.select().from(dispatches).where(inArray(dispatches.id, dRevs.map((r) => r.dispatchId))) : [],
+    db.select(getTableColumns(orderLineVersions)).from(orderLineVersions).innerJoin(orderRevisions, eq(orderRevisions.id, orderLineVersions.orderRevisionId)).where(ofOrders),
+    db.select(getTableColumns(orders)).from(orders).innerJoin(orderRevisions, eq(orderRevisions.orderId, orders.id)).where(ofOrders),
+    db.select(getTableColumns(dispatchLines)).from(dispatchLines).innerJoin(dispatchRevisions, eq(dispatchRevisions.id, dispatchLines.dispatchRevisionId)).where(ofDispatches),
+    db.select(getTableColumns(dispatches)).from(dispatches).innerJoin(dispatchRevisions, eq(dispatchRevisions.dispatchId, dispatches.id)).where(ofDispatches),
   ]);
   const oHead = new Map(oHeads.map((h) => [h.id, h]));
   const dHead = new Map(dHeads.map((h) => [h.id, h]));
@@ -89,12 +96,14 @@ export async function dayEntries(db: Db, ctx: Ctx, date: string): Promise<DayEnt
   }
 
   // Stock: one entry per batch. Undo rows may be dated another day, so look them up across days.
-  const ids = moves.map((m) => m.id);
-  const undoneIds = new Set(
-    ids.length
-      ? (await db.select({ id: stockMovements.reversesId }).from(stockMovements).where(and(eq(stockMovements.companyId, stockOf(ctx)), inArray(stockMovements.reversesId, ids)))).map((r) => r.id)
-      : [],
-  );
+  const undoneRows = moves.length
+    ? await db
+        .select({ id: stockMovements.reversesId })
+        .from(stockMovements)
+        .innerJoin(undone, eq(undone.id, stockMovements.reversesId))
+        .where(and(eq(stockMovements.companyId, stockOf(ctx)), eq(undone.companyId, stockOf(ctx)), eq(undone.entryDate, date)))
+    : [];
+  const undoneIds = new Set(undoneRows.map((r) => r.id));
   const batches = new Map<string, typeof moves>();
   for (const m of moves) batches.set(m.batchId, [...(batches.get(m.batchId) ?? []), m]);
   for (const [batchId, ms] of batches) {

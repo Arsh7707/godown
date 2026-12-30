@@ -15,8 +15,8 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { companies, items, parties, stockAlertState, stockMovements, users } from "@/db/schema";
-import { daysOld, isOverdue, unmatched } from "@/ledger/domain";
-import { loadState } from "@/ledger/state";
+import { daysOld, isOverdue } from "@/ledger/domain";
+import { loadDispatchLines, loadLines } from "@/ledger/state";
 import { dismissedLines } from "@/ledger/unmatched";
 import { stockLevels, stockOverview, type StockRow } from "@/stock/service";
 import { todayIST } from "@/lib/dates";
@@ -39,9 +39,9 @@ export interface Digest {
 }
 
 export async function buildDigest(db: Db, companyId: string, today: string): Promise<Digest | null> {
-  const state = await loadState(db, companyId);
+  const [open, waiting] = await Promise.all([loadLines(db, companyId, { openOnly: true }), loadDispatchLines(db, companyId, { unmatchedOnly: true })]);
   const byParty = new Map<string, { orders: Set<string>; oldestDays: number }>();
-  for (const l of state.lines) {
+  for (const l of open) {
     if (!isOverdue(l, today)) continue;
     const p = byParty.get(l.partyId) ?? { orders: new Set(), oldestDays: 0 };
     p.orders.add(l.orderId);
@@ -50,7 +50,7 @@ export async function buildDigest(db: Db, companyId: string, today: string): Pro
   }
   // Lines an owner marked "OK, nothing owed" don't come back every morning.
   const ok = await dismissedLines(db, companyId);
-  const unmatchedDispatches = new Set(state.dispatchLines.filter((d) => unmatched(d) > 0 && !ok.has(d.dispatchLineId)).map((d) => d.dispatchId)).size;
+  const unmatchedDispatches = new Set(waiting.filter((d) => !ok.has(d.dispatchLineId)).map((d) => d.dispatchId)).size;
   if (!byParty.size && !unmatchedDispatches) return null;
 
   const names = byParty.size
