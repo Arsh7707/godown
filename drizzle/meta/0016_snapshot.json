@@ -1,5 +1,5 @@
 {
-  "id": "aaf4c87f-14a0-48fc-bd4b-33280df58153",
+  "id": "e4c72469-0c3c-498e-aa95-655522b0d7e4",
   "prevId": "cffeb33c-ecd8-4cd7-8fe5-b71cbcb9ee34",
   "version": "7",
   "dialect": "postgresql",
@@ -2784,6 +2784,53 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.otp_limits": {
+      "name": "otp_limits",
+      "schema": "",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "hits": {
+          "name": "hits",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "otp_limits_expiry_idx": {
+          "name": "otp_limits_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
     "public.parties": {
       "name": "parties",
       "schema": "",
@@ -3436,12 +3483,6 @@
         "counted": {
           "name": "counted",
           "type": "numeric(12, 2)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "counted_at": {
-          "name": "counted_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

@@ -393,6 +393,17 @@ export const auditLog = pgTable(
 
 // ---------------------------------------------------------------- auth
 
+/** Shared across server instances. Keys are HMACs of the route, dimension and identity. */
+export const otpLimits = pgTable(
+  "otp_limits",
+  {
+    key: text("key").primaryKey(),
+    hits: integer("hits").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("otp_limits_expiry_idx").on(t.expiresAt)],
+).enableRLS();
+
 /** One-time login codes. Codes are stored hashed. */
 export const otpChallenges = pgTable(
   "otp_challenges",

@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { test, expect, expectHealthy, stateFile } from "./fixtures";
-import { PHONES, SEED_FILE } from "./env";
+import { ACCESS_CODE, PHONES, SEED_FILE } from "./env";
 import { todayIST } from "../src/lib/dates";
 
 test.describe.configure({ mode: "serial" });
@@ -53,6 +53,7 @@ test("log in through the screens with the code", async ({ page }) => {
   await page.goto("/login");
   await page.getByRole("button", { name: "EN" }).click();
   await page.getByRole("textbox", { name: "Phone number" }).fill(PHONES.viewer);
+  await page.getByRole("textbox", { name: /Access code/ }).fill(ACCESS_CODE);
   await page.getByRole("button", { name: "Continue" }).click();
   // No SMS in tests: the code is shown on screen.
   const code = (await page.locator(".font-mono").first().innerText()).trim();
