@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { AliasEditor, HideDelete, mfield, mlabel, PlaceFields, useManage } from "@/components/manage-ui";
 import { postJson } from "@/client/api";
 
@@ -22,8 +22,8 @@ interface Party {
   aliases: { id: string; alias: string }[];
 }
 
-export function ClientEditor({ lang, party, canDelete }: { lang: Lang; party: Party; canDelete: boolean }) {
-  const t = messages(lang);
+export function ClientEditor({ party, canDelete }: { party: Party; canDelete: boolean }) {
+  const { t } = useMessages();
   const router = useRouter();
   const [name, setName] = useState(party.name);
   const [phone, setPhone] = useState(party.phone ?? "");

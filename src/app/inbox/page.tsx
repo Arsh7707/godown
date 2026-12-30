@@ -37,9 +37,9 @@ export default async function InboxPage() {
   const auto = user.role === "owner" && groups.length ? { on: groups.some((g) => g.autoApprove) } : null;
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.inbox.title} />
-      <InboxView lang={user.language} canEnter={canEnter} hasWhatsApp={pending.length > 0 || !!auto}>
-        <WhatsAppDrafts lang={user.language} pending={pending.map(view)} recent={decided.map(view)} canEnter={canEnter} auto={auto} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.inbox.title} />
+      <InboxView canEnter={canEnter} hasWhatsApp={pending.length > 0 || !!auto}>
+        <WhatsAppDrafts pending={pending.map(view)} recent={decided.map(view)} canEnter={canEnter} auto={auto} />
       </InboxView>
     </>
   );

@@ -2,7 +2,8 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import type { Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import type { ChangeProposal } from "@/extraction/change";
 import { NetworkError, newId, postJson, upload } from "@/client/api";
 import { useRecorder, voiceForUpload, VoiceTooLong } from "@/client/media";
@@ -15,7 +16,6 @@ type Step = { s: "capture" } | { s: "busy" } | { s: "proposal"; p: ChangeProposa
 
 /** Change an order by saying or typing what changed. */
 export function UpdateScreen(props: {
-  lang: Lang;
   today: string;
   orderId: string;
   rev: number;
@@ -25,7 +25,7 @@ export function UpdateScreen(props: {
   notes: string | null;
   lines: string[];
 }) {
-  const t = messages(props.lang);
+  const { t } = useMessages();
   const [step, setStep] = useState<Step>({ s: "capture" });
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +106,6 @@ export function UpdateScreen(props: {
     return (
       <EditScreen
         kind="order"
-        lang={props.lang}
         today={props.today}
         title={`${t.o.updateTitle}: ${props.partyName}`}
         backHref={back}
@@ -173,7 +172,7 @@ export function UpdateScreen(props: {
   );
 }
 
-function Shell({ title, back, t, children }: { title: string; back: string; t: ReturnType<typeof messages>; children: React.ReactNode }) {
+function Shell({ title, back, t, children }: { title: string; back: string; t: Messages; children: React.ReactNode }) {
   return (
     <>
       <TaskHeader title={title} back={back} backLabel={t.ui.back} />

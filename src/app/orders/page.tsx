@@ -14,8 +14,8 @@ export default async function OrdersPage({ searchParams }: PageProps<"/orders">)
   const firstPage = await orderPage(db, ctxFor(user), { itemId });
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} title={t.ui.orders.title} />
-      <OrdersView lang={user.language} firstPage={firstPage} canEnter={user.role !== "viewer"} />
+      <AppHeader companyName={user.companyName} userName={user.name} title={t.ui.orders.title} />
+      <OrdersView firstPage={firstPage} canEnter={user.role !== "viewer"} />
     </>
   );
 }

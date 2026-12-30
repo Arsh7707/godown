@@ -1,5 +1,5 @@
 /** One firm's screens never show another firm's rows. */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
 import { billDetail, billDraft, billForDispatch, billList, createBill, lastRates } from "@/billing/service";
@@ -17,6 +17,8 @@ import { draftFor, flaggedDraft, inboxDrafts } from "@/whatsapp/drafts";
 import { ingestWebhook } from "@/whatsapp/ingest";
 import { messageBody } from "@/whatsapp/simulator";
 import { cid, freshDb, makeCompany, TODAY } from "./helpers";
+
+vi.mock("server-only", () => ({}));
 
 let db: Db;
 

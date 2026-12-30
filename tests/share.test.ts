@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { shareText, whatsappUrl } from "@/entries/share";
+
+vi.mock("server-only", () => ({}));
 
 const lines = [
   { itemName: "D-4012", unit: "pcs", quantity: 500, balance: 98700 },

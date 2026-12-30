@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { logout } from "@/client/logout";
 import { usePathname } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { ReminderSettings } from "./reminder-settings";
 import { switchFirm } from "@/client/firm";
 import { Icon, type IconName } from "./ui/icons";
@@ -25,17 +25,15 @@ export interface MenuInfo {
 
 /** ☰ button and the panel that slides in from the left with every section of the app. */
 export function SideMenu({
-  lang,
   companyName,
   userName,
   info,
 }: {
-  lang: Lang;
   companyName: string;
   userName: string;
   info: MenuInfo;
 }) {
-  const t = messages(lang);
+  const { t } = useMessages();
   const [open, setOpen] = useState(false);
   const [firmsOpen, setFirmsOpen] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);

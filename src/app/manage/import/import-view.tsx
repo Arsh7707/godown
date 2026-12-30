@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import { getJson, NetworkError, newId, postJson } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
 import { mfield, mlabel } from "@/components/manage-ui";
@@ -197,8 +198,8 @@ function PlanCard({
   );
 }
 
-export function ImportView({ lang, today, shared }: { lang: Lang; today: string; shared: boolean }) {
-  const t = messages(lang);
+export function ImportView({ today, shared }: { today: string; shared: boolean }) {
+  const { t } = useMessages();
   const fileRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
   const [sheets, setSheets] = useState<Sheet[] | null>(null);

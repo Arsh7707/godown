@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import type { StockRow } from "@/stock/service";
 import { formatQty } from "@/lib/qty";
 import { searchList } from "@/lib/search";
@@ -38,8 +39,8 @@ export function StockFlag({ t, r }: { t: Messages; r: { inStock: number; low: bo
  * Stock: per item, what is free to sell (big), with what is in the godown and
  * what is promised to open orders under it.
  */
-export function StockView({ lang, rows, canEnter, isOwner }: { lang: Lang; rows: StockRow[]; canEnter: boolean; isOwner: boolean }) {
-  const t = messages(lang);
+export function StockView({ rows, canEnter, isOwner }: { rows: StockRow[]; canEnter: boolean; isOwner: boolean }) {
+  const { t } = useMessages();
   const [q, setQ] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
   const shown = useMemo(() => searchList(rows.filter((r) => !lowOnly || r.low || r.inStock < 0), q, (r) => [r.name]), [rows, q, lowOnly]);

@@ -2,7 +2,8 @@
 import { formatDay } from "@/lib/dates";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import type { DraftEntry, ExtractionResult, Issue } from "@/extraction/types";
 import type { DispatchPlan } from "@/ledger/service";
 import { formatQty, toCenti } from "@/lib/qty";
@@ -50,7 +51,6 @@ type Step =
 
 export function EntryScreen({
   kind,
-  lang,
   today,
   resume,
   fix,
@@ -60,7 +60,6 @@ export function EntryScreen({
   wa,
 }: {
   kind: Kind;
-  lang: Lang;
   today: string;
   /** A past day picked in History: the date for new entries that don't say one. */
   day?: string;
@@ -72,7 +71,7 @@ export function EntryScreen({
   /** A draft from the firm's WhatsApp group (Inbox): reviewed and saved like a reading of this phone's own capture. */
   wa?: string;
 }) {
-  const t = messages(lang);
+  const { t } = useMessages();
   const startDate = day ?? today;
   const online = useAutoSync();
   const { catalog, addParty, addItem } = useCatalog();

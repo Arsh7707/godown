@@ -13,8 +13,8 @@ export default async function ClientsPage() {
   const list = await partiesForManage(db, ctxFor(user));
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/manage" title={t.m.clients} />
-      <ClientList lang={user.language} list={list} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/manage" title={t.m.clients} />
+      <ClientList list={list} />
     </>
   );
 }

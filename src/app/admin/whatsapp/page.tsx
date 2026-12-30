@@ -11,7 +11,7 @@ export default async function AdminWhatsAppPage() {
   if (!isPlatformAdmin(user)) notFound();
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title="WhatsApp agent" />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title="WhatsApp agent" />
       <AdminWhatsApp mode={whatsappMode()} />
     </>
   );

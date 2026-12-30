@@ -20,7 +20,7 @@
  * down to the shortest one that still breaks (slow).
  * PROPERTY_RUNS=200 for a deep run (nightly CI does this).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import { desc, eq } from "drizzle-orm";
 import * as s from "@/db/schema";
@@ -37,6 +37,8 @@ import { createParty } from "@/masters/service";
 import { buildReport } from "@/reports/service";
 import { unmatchedCount } from "@/ledger/unmatched";
 import { freshDb, makeCompany, NOW, TODAY } from "./helpers";
+
+vi.mock("server-only", () => ({}));
 
 const RUNS = Number(process.env.PROPERTY_RUNS ?? 12);
 const app = { channel: "app", inputMethod: "form" } as const;

@@ -32,7 +32,7 @@ export default async function HistoryPage({ searchParams }: PageProps<"/history"
   ];
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.h.title} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.h.title} />
       <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">
         <div className="flex items-center gap-2">
           <Link href={`/history?date=${addDays(day, -1)}`} aria-label={t.h.prevDay} className="rounded-control border-2 border-line-strong bg-surface px-4 py-3 text-lg font-bold">
@@ -93,7 +93,7 @@ function EntryCard({ t, e }: { t: Messages; e: DayEntry }) {
         </div>
         <p className={`text-ink-muted ${e.cancelled ? "line-through" : ""}`}>{e.lines.join(", ") || "—"}</p>
         <p className="text-sm text-ink-subtle">
-          {[t.h.by, e.by].filter(Boolean).join(" ")} · {formatDateTimeIST(e.enteredAt, t.date)}
+          {t.h.by.replace("{name}", () => e.by)} · {formatDateTimeIST(e.enteredAt, t.date)}
         </p>
       </Link>
       {e.canChange && (

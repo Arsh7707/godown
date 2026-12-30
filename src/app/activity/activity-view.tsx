@@ -4,7 +4,8 @@ import { formatDay, formatTimeIST } from "@/lib/dates";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LoadError, NoMatch } from "@/components/ui/feedback";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import type { ActivityEntry, ActivityGroup } from "@/ledger/activity";
 import { getJson, NetworkError } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
@@ -15,8 +16,8 @@ const istDay = (d: Date) => new Date(d).toLocaleDateString("en-CA", { timeZone: 
 
 const dayTitle = (t: Messages, d: string) => formatDay(d, t.date, { weekday: true, year: true });
 
-export function ActivityView({ lang, people, today }: { lang: Lang; people: { id: string; name: string; active: boolean }[]; today: string }) {
-  const t = messages(lang);
+export function ActivityView({ people, today }: { people: { id: string; name: string; active: boolean }[]; today: string }) {
+  const { t } = useMessages();
   const [group, setGroup] = useState<ActivityGroup | "">("");
   const [userId, setUserId] = useState("");
   const [from, setFrom] = useState("");

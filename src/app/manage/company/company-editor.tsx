@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { mfield, mlabel, PlaceFields, useManage } from "@/components/manage-ui";
 
 interface Company {
@@ -22,8 +22,8 @@ interface Company {
 const BILL_FIELDS = ["gstin", "address", "phone", "email", "bankName", "bankAccount", "bankIfsc", "upiId", "billPrefix"] as const;
 type BillField = (typeof BILL_FIELDS)[number];
 
-export function CompanyEditor({ lang, company }: { lang: Lang; company: Company }) {
-  const t = messages(lang);
+export function CompanyEditor({ company }: { company: Company }) {
+  const { t } = useMessages();
   const [name, setName] = useState(company.name);
   const [city, setCity] = useState(company.city ?? "");
   const [state, setState] = useState(company.state ?? "");

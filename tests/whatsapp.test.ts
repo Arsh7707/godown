@@ -24,6 +24,8 @@ import type { ClaudeModel } from "@/extraction/claude";
 import type { ExtractionResult } from "@/extraction/types";
 import { READBACK_MARK } from "@/whatsapp/readback";
 
+vi.mock("server-only", () => ({}));
+
 function orderConfirmation(party: string, item: string, qty: string) {
   return expect.stringMatching(new RegExp(`^✅ Order · [^\\n]+\\nParty: ${party}\\n\\n• ${item} — ${qty} \\(Pending: ${qty}\\)$`));
 }

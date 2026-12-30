@@ -27,7 +27,7 @@ export default async function BillPage({ params }: PageProps<"/bills/[id]">) {
   });
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/bills" title={`${t.b.bill} ${b.number}`} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/bills" title={`${t.b.bill} ${b.number}`} />
       {/* Printing: only the bill, at full A4 width. */}
       <Page className="print:max-w-none print:space-y-0 print:p-0">
         <div className="space-y-4 print:hidden">

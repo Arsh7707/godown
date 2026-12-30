@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { GST_RATES } from "@/lib/india";
 import { formatQty } from "@/lib/qty";
 import { AliasEditor, HideDelete, mfield, mlabel, useManage } from "@/components/manage-ui";
@@ -25,8 +25,8 @@ interface Item {
   aliases: { id: string; alias: string }[];
 }
 
-export function ItemEditor({ lang, item, used, siblings }: { lang: Lang; item: Item; used: boolean; siblings: number }) {
-  const t = messages(lang);
+export function ItemEditor({ item, used, siblings }: { item: Item; used: boolean; siblings: number }) {
+  const { t } = useMessages();
   const router = useRouter();
   const { act, busy, message } = useManage(t);
   const [product, setProduct] = useState(item.product);

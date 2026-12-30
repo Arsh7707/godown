@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { NetworkError, postJson } from "@/client/api";
 import { errorText } from "@/components/entry/entry-form";
 
@@ -10,8 +10,8 @@ const field = "w-full rounded-control border border-line-strong bg-surface px-4 
 const label = "block text-sm font-medium text-ink-muted";
 
 /** A product, optionally in several colours/sizes (one stock line each). */
-export function NewProductForm({ lang }: { lang: Lang }) {
-  const t = messages(lang);
+export function NewProductForm() {
+  const { t } = useMessages();
   const router = useRouter();
   const [name, setName] = useState("");
   const [unit, setUnit] = useState("pcs");

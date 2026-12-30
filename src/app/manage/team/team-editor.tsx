@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { messages, type Lang, type Messages } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
+import type { Messages } from "@/i18n/messages";
 import { formatPhone } from "@/lib/phone";
 import { mfield, mlabel, PlaceFields, useManage } from "@/components/manage-ui";
 
@@ -20,8 +21,8 @@ interface Person {
 
 const roleLabel = (t: Messages, r: Role) => ({ owner: t.m.roleOwner, staff: t.m.roleStaff, viewer: t.m.roleViewer })[r];
 
-export function TeamEditor({ lang, me, team }: { lang: Lang; me: string; team: Person[] }) {
-  const t = messages(lang);
+export function TeamEditor({ me, team }: { me: string; team: Person[] }) {
+  const { t } = useMessages();
   const [open, setOpen] = useState<string | null>(null);
   return (
     <main className="mx-auto w-full max-w-lg flex-1 space-y-3 px-4 pt-4 pb-[calc(var(--tabbar-space)+1.5rem)]">

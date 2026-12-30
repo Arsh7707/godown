@@ -12,8 +12,8 @@ export default async function CompanyPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/manage" title={t.m.company} />
-      <CompanyEditor lang={user.language} company={await companyProfile(db, ctxFor(user))} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/manage" title={t.m.company} />
+      <CompanyEditor company={await companyProfile(db, ctxFor(user))} />
     </>
   );
 }

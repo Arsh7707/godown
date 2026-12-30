@@ -19,7 +19,7 @@ export default async function BillsPage() {
   const list = await billList(db, ctx);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.b.title} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.b.title} />
       <Page>
         {list.length === 0 ? (
           <EmptyState

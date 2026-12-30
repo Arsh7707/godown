@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { readShared, type SharedItem } from "@/client/shared";
 
-export function ShareChooser({ lang, id, canCreate }: { lang: Lang; id: string; canCreate: boolean }) {
-  const t = messages(lang);
+export function ShareChooser({ id, canCreate }: { id: string; canCreate: boolean }) {
+  const { t } = useMessages();
   const [item, setItem] = useState<SharedItem | null | undefined>(undefined);
   useEffect(() => {
     readShared(id).then(setItem, () => setItem(null));

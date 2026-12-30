@@ -19,7 +19,6 @@ export default async function UpdateOrderPage({ params }: PageProps<"/orders/[id
   if (!o.canChange) redirect(`/orders/${id}`);
   return (
     <UpdateScreen
-      lang={user.language}
       today={todayIST()}
       orderId={id}
       rev={o.rev}

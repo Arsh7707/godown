@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ButtonLink } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/field";
 import { NoMatch } from "@/components/ui/feedback";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { formatQty } from "@/lib/qty";
 import { searchList } from "@/lib/search";
 
@@ -22,8 +22,8 @@ interface Row {
 }
 const num = (c: number | null) => (c === null ? "—" : c < 0 ? `−${formatQty(-c)}` : formatQty(c));
 
-export function ItemList({ lang, list }: { lang: Lang; list: Row[] }) {
-  const t = messages(lang);
+export function ItemList({ list }: { list: Row[] }) {
+  const { t } = useMessages();
   const [q, setQ] = useState("");
   const [hidden, setHidden] = useState(false);
   const groups = useMemo(() => {

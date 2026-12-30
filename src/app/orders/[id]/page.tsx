@@ -35,7 +35,7 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
 
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/orders" title={o.party.name} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/orders" title={o.party.name} />
       <Page>
         {/* Hero: what is still to send */}
         <Card className="space-y-4 p-5">

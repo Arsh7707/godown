@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { searchList } from "@/lib/search";
 import { mfield, useManage } from "@/components/manage-ui";
 import { Icon } from "@/components/ui/icons";
@@ -11,8 +11,8 @@ import { SearchInput } from "@/components/ui/field";
 import { NoMatch } from "@/components/ui/feedback";
 
 
-export function ClientList({ lang, list }: { lang: Lang; list: { id: string; name: string; phone: string | null; city: string | null; active: boolean; aliases: { alias: string }[] }[] }) {
-  const t = messages(lang);
+export function ClientList({ list }: { list: { id: string; name: string; phone: string | null; city: string | null; active: boolean; aliases: { alias: string }[] }[] }) {
+  const { t } = useMessages();
   const router = useRouter();
   const [q, setQ] = useState("");
   const [hidden, setHidden] = useState(false);

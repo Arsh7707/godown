@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import type { OrderFilter, OrderPage } from "@/ledger/queries";
 import { getJson, NetworkError } from "@/client/api";
 import { ORDERS_PER_PAGE } from "@/lib/paging";
@@ -19,8 +19,8 @@ import { Icon } from "@/components/ui/icons";
  * big number on each row. The filter and search run on the server, over every
  * order.
  */
-export function OrdersView({ lang, firstPage, canEnter }: { lang: Lang; firstPage: OrderPage; canEnter: boolean }) {
-  const t = messages(lang);
+export function OrdersView({ firstPage, canEnter }: { firstPage: OrderPage; canEnter: boolean }) {
+  const { t } = useMessages();
   const [filter, setFilter] = useState<OrderFilter>("open");
   const [q, setQ] = useState("");
   /** What is on screen: may trail `filter` and `q` while the next answer is on its way. */

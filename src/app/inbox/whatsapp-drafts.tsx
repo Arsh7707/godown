@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatDateTimeIST } from "@/lib/dates";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { fill } from "@/lib/text";
 import { postJson } from "@/client/api";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -26,8 +26,8 @@ export interface WaDraftView {
 const SURE = 0.8;
 
 /** Entries read from the firm's WhatsApp group, waiting for someone to save or reject them. */
-export function WhatsAppDrafts({ lang, pending, recent, canEnter, auto }: { lang: Lang; pending: WaDraftView[]; recent: WaDraftView[]; canEnter: boolean; auto: { on: boolean } | null }) {
-  const t = messages(lang);
+export function WhatsAppDrafts({ pending, recent, canEnter, auto }: { pending: WaDraftView[]; recent: WaDraftView[]; canEnter: boolean; auto: { on: boolean } | null }) {
+  const { t } = useMessages();
   const router = useRouter();
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");

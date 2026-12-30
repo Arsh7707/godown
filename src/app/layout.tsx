@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { cookies } from "next/headers";
+import { MessagesProvider } from "@/i18n/provider";
 import { ServiceWorker } from "@/components/service-worker";
 import { currentUser } from "@/auth/session";
 import { db } from "@/db/client";
@@ -30,10 +32,11 @@ export const viewport: Viewport = {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const user = await currentUser();
-  const t = user ? messages(user.language) : null;
+  const lang = user?.language ?? ((await cookies()).get("ob_lang")?.value === "en" ? "en" : "hi");
+  const t = messages(lang);
   const mark = user ? await changeMark(db, user) : null;
   return (
-    <html lang={user?.language === "en" ? "en" : "hi"} className="h-full antialiased">
+    <html lang={lang} className="h-full antialiased">
       <head>
         {/* The firm this screen belongs to: sent with every request so nothing lands in another firm after a switch. */}
         {user && <meta name="godown-firm" content={user.companyId} />}
@@ -41,9 +44,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="flex min-h-full flex-col">
         <ToastProvider>
-          {children}
-          {t && <TabBar labels={{ ...t.ui.tabs, nav: t.ui.nav }} />}
-          {t && mark !== null && <KeepFresh mark={mark} label={t.ui.newChanges} />}
+          <MessagesProvider lang={lang} t={t}>{children}</MessagesProvider>
+          {user && <TabBar labels={{ ...t.ui.tabs, nav: t.ui.nav }} />}
+          {user && mark !== null && <KeepFresh mark={mark} label={t.ui.newChanges} />}
         </ToastProvider>
         <ServiceWorker />
       </body>

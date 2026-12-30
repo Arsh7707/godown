@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { messages, type Lang } from "@/i18n/messages";
+import { useMessages } from "@/i18n/provider";
 import { LangToggle } from "@/components/lang-toggle";
 import Image from "next/image";
 import { inputClass } from "@/components/ui/field";
@@ -18,10 +18,9 @@ async function post(url: string, body: unknown) {
   return (await res.json().catch(() => ({ ok: false, code: "UNKNOWN", status: res.status }))) as { ok: boolean; code?: string; [k: string]: unknown };
 }
 
-export function LoginForm({ initialLang, needsAccessCode }: { initialLang: Lang; needsAccessCode: boolean }) {
+export function LoginForm({ needsAccessCode }: { needsAccessCode: boolean }) {
   const router = useRouter();
-  const [lang, setLang] = useState<Lang>(initialLang);
-  const t = messages(lang);
+  const { lang, t } = useMessages();
   const [step, setStep] = useState<Step>({ kind: "phone" });
   const [phone, setPhone] = useState("");
   const [accessCode, setAccessCode] = useState("");
@@ -74,7 +73,7 @@ export function LoginForm({ initialLang, needsAccessCode }: { initialLang: Lang;
           <Image src="/icons/icon-192.png" alt="" width={48} height={48} className="rounded-control shadow-card" priority />
           <h1 className="text-3xl font-bold text-brand">{t.appName}</h1>
         </div>
-        <LangToggle lang={lang} onChange={(l) => { setLang(l); document.cookie = `ob_lang=${l}; path=/; max-age=31536000`; }} />
+        <LangToggle lang={lang} onChange={(l) => { document.cookie = `ob_lang=${l}; path=/; max-age=31536000`; router.refresh(); }} />
       </div>
 
       {step.kind === "phone" && (

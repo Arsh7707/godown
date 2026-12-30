@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { centiToDecimal, formatQty, toCenti, toPositiveCenti } from "@/lib/qty";
 import { normalizeName } from "@/lib/normalize";
 import { assertEntryDate, assertPromisedDate, daysBetween, todayIST } from "@/lib/dates";
+
+vi.mock("server-only", () => ({}));
 
 describe("quantities", () => {
   it("parses up to two decimals exactly", () => {

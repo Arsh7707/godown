@@ -13,8 +13,8 @@ export default async function ActivityPage() {
   const t = messages(user.language);
   return (
     <>
-      <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.a.title} />
-      <ActivityView lang={user.language} people={await activityPeople(db, ctxFor(user))} today={todayIST()} />
+      <AppHeader companyName={user.companyName} userName={user.name} back="/" title={t.a.title} />
+      <ActivityView people={await activityPeople(db, ctxFor(user))} today={todayIST()} />
     </>
   );
 }
