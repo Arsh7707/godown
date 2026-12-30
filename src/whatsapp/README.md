@@ -180,6 +180,64 @@ that chat. Phones that aren't members of any firm are still ignored.
 Approved test entries are real entries of that firm. Turn `WHATSAPP_DIRECT_TEST`
 off again when done.
 
+## Existing groups through Periskope
+
+Meta's official route can't join a group that already exists. Periskope can:
+it links a normal WhatsApp number as a device, so the agent sits in the firm's
+own group like a member. This is not an official Meta route, so the number
+could be banned. Use a spare SIM, never someone's main number, and keep the
+agent quiet, as it already is.
+
+**How it plugs in.** Periskope only carries messages. Godown does the rest,
+in the same steps as above:
+
+- `POST /api/whatsapp/periskope` takes Periskope's webhook. It checks
+  `x-periskope-signature` (HMAC-SHA256 with the signing key), keeps the body,
+  answers 200 and reads afterwards. `message.created` becomes the same event a
+  Meta message does, so drafts, read-backs, "ok", corrections and @Godown work
+  unchanged. `message.ack.updated` becomes delivery statuses. Anything else is
+  kept but does nothing.
+- Replies go out through `POST /v1/message/send-sync` with `reply_to`, so a
+  reply quotes the message it answers. If Periskope only queues the message,
+  the bot's own copy comes back through the webhook, and its real id is filled
+  in (`own_message:linked`), so "ok" quoting it still works. The bot's own
+  messages are never read.
+- Photos and voice notes are downloaded from Periskope's link straight away,
+  because the links can expire.
+- A real @mention of the bot's number (`mentioned_ids`) counts as talking to
+  it, as "@Godown" in the text does.
+- Groups aren't created by Godown here. Add the bot's number to the firm's
+  group from a phone, then link the group on `/admin/whatsapp`.
+
+**Settings (Vercel, Production):**
+
+| Setting | Value |
+|---|---|
+| `WHATSAPP_MODE` | `live` |
+| `WHATSAPP_PROVIDER` | `periskope` (unset = Meta) |
+| `PERISKOPE_API_KEY` | Periskope → Settings → API (secret) |
+| `PERISKOPE_PHONE` | the bot's number, e.g. `919811111111` |
+| `PERISKOPE_SIGNING_KEY` | Periskope → Settings → Webhooks (secret) |
+| `WHATSAPP_AGENT_PHONE` | the bot's number, so tags by number are known |
+
+**Manual steps (not code):**
+
+1. Put the spare SIM in a phone, install WhatsApp and use it normally for a
+   few days.
+2. Start Periskope's trial on the Pro plan (the API needs it), and scan the QR
+   code with that phone. Turn off Periskope's own AI features.
+3. Add the number to the firm's group, and tell the members it reads the group.
+4. Add the settings above in Vercel and redeploy.
+5. Create the webhook in Periskope for `message.created` and
+   `message.ack.updated`, pointed at `https://<app>/api/whatsapp/periskope`.
+6. Post in the group. It shows under Unknown groups on `/admin/whatsapp`
+   (the id ends in `@g.us`). Link it to the firm.
+
+**To check on the first day of the trial**, since the docs don't settle it:
+whether members arrive as phone numbers or as hidden ids (`…@lid`, kept and
+shown for review, not read), the signature's encoding (hex and base64 are both
+accepted), and the voice-note format.
+
 ## Going live: manual steps (Meta), not code
 
 None of this can be done from the code. Each step is done by a person in
