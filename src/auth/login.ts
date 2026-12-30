@@ -1,7 +1,7 @@
 /**
  * Phone + one-time code login. Framework-free so it can be tested directly.
  */
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { companies, otpChallenges, sessions, users } from "@/db/schema";
 import { normalizePhone } from "@/lib/phone";
@@ -73,9 +73,10 @@ export async function requestCode(
   opts: { requiredAccessCode?: string; now?: Date } = {},
 ) {
   const now = opts.now ?? new Date();
-  // Phones capitalise the first letter and add a space after a word; a saved setting can end in a line break.
-  const same = (a: string | undefined, b: string) => (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
-  if (opts.requiredAccessCode?.trim() && !same(input.accessCode, opts.requiredAccessCode)) throw new LoginFailure("ACCESS_CODE");
+  const required = opts.requiredAccessCode?.trim();
+  if (provider.channel === "screen" && process.env.NODE_ENV === "production" && !required) throw new LoginFailure("ACCESS_CODE");
+  // Compare fixed-length digests with timingSafeEqual, even for a shorter or longer guess.
+  if (required && !hmacEquals(input.accessCode?.trim() ?? "", hmac(required))) throw new LoginFailure("ACCESS_CODE");
   const phone = normalizePhone(input.phone);
   if (!phone) throw new LoginFailure("INVALID_PHONE");
   const memberships = await activeMemberships(db, phone);
@@ -119,10 +120,15 @@ export async function verifyCode(db: Db, input: { phone: string; code: string; c
     .limit(1);
   // Only the latest code counts; a newer request replaces older codes.
   if (!challenge || challenge.consumedAt || challenge.expiresAt <= now) throw new LoginFailure("CODE_EXPIRED");
-  if (challenge.attempts >= MAX_ATTEMPTS) throw new LoginFailure("TOO_MANY_ATTEMPTS");
+  // Reserve a try before checking the hash, including on the company selection path.
+  const unused = and(eq(otpChallenges.id, challenge.id), isNull(otpChallenges.consumedAt));
+  const [reserved] = await db.update(otpChallenges)
+    .set({ attempts: sql`${otpChallenges.attempts} + 1` })
+    .where(and(unused, lt(otpChallenges.attempts, MAX_ATTEMPTS)))
+    .returning({ attempts: otpChallenges.attempts });
+  if (!reserved) throw new LoginFailure("TOO_MANY_ATTEMPTS");
   if (!hmacEquals(`${phone}:${input.code.trim()}`, challenge.codeHash)) {
-    await db.update(otpChallenges).set({ attempts: challenge.attempts + 1 }).where(eq(otpChallenges.id, challenge.id));
-    throw new LoginFailure(challenge.attempts + 1 >= MAX_ATTEMPTS ? "TOO_MANY_ATTEMPTS" : "CODE_WRONG");
+    throw new LoginFailure(reserved.attempts >= MAX_ATTEMPTS ? "TOO_MANY_ATTEMPTS" : "CODE_WRONG");
   }
 
   const memberships = await activeMemberships(db, phone);
@@ -130,10 +136,12 @@ export async function verifyCode(db: Db, input: { phone: string; code: string; c
   const member = input.companyId ? memberships.find((m) => m.companyId === input.companyId) : memberships.length === 1 ? memberships[0] : undefined;
   if (!member) {
     // Same person in several businesses: ask which one, without using up the code.
+    await db.update(otpChallenges).set({ attempts: sql`${otpChallenges.attempts} - 1` }).where(unused);
     throw new LoginFailure("CHOOSE_COMPANY", { companies: memberships.map((m) => ({ id: m.companyId, name: m.companyName })) });
   }
 
-  await db.update(otpChallenges).set({ consumedAt: now }).where(eq(otpChallenges.id, challenge.id));
+  const [claimed] = await db.update(otpChallenges).set({ consumedAt: now }).where(unused).returning({ id: otpChallenges.id });
+  if (!claimed) throw new LoginFailure("CODE_EXPIRED");
   const token = newToken();
   await db.insert(sessions).values({
     tokenHash: hmac(token),

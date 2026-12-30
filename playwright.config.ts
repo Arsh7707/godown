@@ -7,7 +7,7 @@
  *   E2E_REUSE=1               keep a server already running on E2E_PORT
  */
 import { defineConfig, devices } from "@playwright/test";
-import { BASE, DB_URL, PORT } from "./e2e/env";
+import { ACCESS_CODE, BASE, DB_URL, PORT } from "./e2e/env";
 
 const CI = !!process.env.CI;
 
@@ -55,7 +55,7 @@ export default defineConfig({
       DATABASE_URL: DB_URL,
       SESSION_SECRET: "e2e-session-secret-e2e-session-secret",
       OTP_DEV_MODE: "true",
-      TEST_ACCESS_CODE: "",
+      TEST_ACCESS_CODE: ACCESS_CODE,
       CRON_SECRET: "e2e-cron-secret",
       ANTHROPIC_API_KEY: "",
       SARVAM_API_KEY: "",

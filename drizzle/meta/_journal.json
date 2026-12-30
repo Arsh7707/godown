@@ -113,6 +113,13 @@
       "when": 1798610165380,
       "tag": "0015_whatsapp_auto_approve",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798624385913,
+      "tag": "0016_otp_limits",
+      "breakpoints": true
     }
   ]
 }
