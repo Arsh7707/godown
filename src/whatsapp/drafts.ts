@@ -219,7 +219,7 @@ export async function afterDraftSaved(
 
   const [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.id, draft.groupId));
   if (group?.status === "active" && (draft.kind === "order" || draft.kind === "dispatch")) {
-    const share = await buildShareWith(db, { ...approver, language: group.language }, draft.kind, saved.body.partyId, saved.body.lines);
+    const share = await buildShareWith(db, { ...approver, language: group.language }, draft.kind, saved.body);
     await queueOutbound(db, { companyId: draft.companyId, groupId: draft.groupId, causeKey: `approval:${draft.id}`, text: texts.confirmed(share.text), replyTo: draft.waMessageId });
   }
   return true;

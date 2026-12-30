@@ -70,17 +70,18 @@ export async function saveEntryWith(db: Db, user: SessionUser, kind: "order" | "
       .where(and(eq(captures.companyId, user.companyId), eq(captures.captureId, b.captureId)));
   }
 
-  return { result, share: await buildShareWith(db, user, kind, b.partyId, b.lines) };
+  return { result, share: await buildShareWith(db, user, kind, b) };
 }
 
-/** Share line for a party's entry, with balances as they are now. */
-export async function buildShareWith(db: Db, user: SessionUser, kind: "order" | "dispatch", partyId: string, entryLines: { itemId: string; quantity: string; unit?: string | null }[]) {
-  const ctx = ctxOf(user);
+export type ShareEntry = Pick<SaveBody, "partyId" | "lines" | "date" | "transport" | "lrNumber" | "notes">;
+
+export async function buildShareWith(db: Db, user: SessionUser, kind: "order" | "dispatch", entry: ShareEntry) {
+  const { partyId, lines: entryLines } = entry;
   const itemIds = [...new Set(entryLines.map((l) => l.itemId))];
   const [[party], its, pending] = await Promise.all([
     db.select({ name: parties.name }).from(parties).where(and(eq(parties.id, partyId), eq(parties.companyId, user.companyId))),
     db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(and(eq(items.companyId, user.stockId), inArray(items.id, itemIds))),
-    getPending(db, ctx, { partyId }),
+    kind === "order" ? getPending(db, ctxOf(user), { partyId }) : null,
   ]);
   const itemById = new Map(its.map((i) => [i.id, i]));
   // One part per item AND unit, as said; the stored unit is null for the item's own unit.
@@ -97,8 +98,8 @@ export async function buildShareWith(db: Db, user: SessionUser, kind: "order" | 
     itemName: itemById.get(x.itemId)?.name ?? "?",
     unit: unitLabel(x.unit, itemById.get(x.itemId)?.unit ?? ""),
     quantity: x.q,
-    balance: pending.lines.filter((l) => l.itemId === x.itemId && (l.unit ?? null) === x.unit).reduce((s, l) => s + balance(l), 0),
+    balance: pending?.lines.filter((l) => l.itemId === x.itemId && (l.unit ?? null) === x.unit).reduce((s, l) => s + balance(l), 0),
   }));
-  const text = shareText(user.language, kind, party?.name ?? "?", lines);
+  const text = shareText(user.language, kind, party?.name ?? "?", lines, entry);
   return { text, url: whatsappUrl(text), partyName: party?.name ?? "?", lines };
 }

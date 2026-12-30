@@ -32,6 +32,6 @@ export async function POST(req: Request, { params }: RouteContext<"/api/orders/[
     });
     afterStockChange(user);
     afterStaffAction(user, { action: "order.edit", partyId: b.partyId, lines: b.lines, url: `/orders/${id}` });
-    return json({ ok: true, rev: r.rev, share: await buildShare(user, "order", b.partyId, b.lines) });
+    return json({ ok: true, rev: r.rev, share: await buildShare(user, "order", { ...b, date: b.date, partyId: b.partyId, lines: b.lines }) });
   });
 }

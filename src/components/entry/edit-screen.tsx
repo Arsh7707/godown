@@ -42,7 +42,7 @@ export function EditScreen({
             <p className="text-center text-2xl font-bold text-go">✓ {t.e.saved}</p>
             {!("queued" in done) && (
               <div className="space-y-3 rounded-card bg-surface p-4 shadow-card">
-                <p className="text-lg">{done.text}</p>
+                <p className="text-lg break-words whitespace-pre-line">{done.text}</p>
                 <a href={done.url} target="_blank" rel="noreferrer" className="flex w-full items-center justify-center rounded-control bg-whatsapp py-4 text-lg font-semibold text-ink-inverse">
                   {t.e.share}
                 </a>

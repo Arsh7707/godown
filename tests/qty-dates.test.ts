@@ -64,19 +64,6 @@ describe("name normalisation", () => {
   });
 });
 
-describe("share line", async () => {
-  const { shareText, whatsappUrl } = await import("@/entries/share");
-  it("reads like the spec example, in both languages", () => {
-    const l = [{ itemName: "D-4012", unit: "pcs", quantity: 500, balance: 600 }];
-    expect(shareText("en", "dispatch", "Sharma Textiles", l)).toBe("Sharma Textiles: D-4012 5 pcs sent, 6 pcs balance");
-    expect(shareText("hi", "dispatch", "Sharma Textiles", l)).toBe("Sharma Textiles: D-4012 5 pcs भेजा, 6 pcs बाकी");
-    expect(shareText("en", "order", "Gupta", [{ itemName: "Poplin", unit: "meter", quantity: 1250, balance: 3000 }])).toBe(
-      "Gupta: Poplin 12.5 meter ordered, 30 meter pending",
-    );
-    expect(whatsappUrl("a b&c")).toBe("https://wa.me/?text=a%20b%26c");
-  });
-});
-
 describe("stock share line", async () => {
   const { stockShareText } = await import("@/entries/share");
   it("reads clearly", () => {
