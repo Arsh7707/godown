@@ -13,13 +13,14 @@ import { BASE } from "./env";
 
 test.use({ storageState: stateFile("owner") });
 
-type Chat = { chat: { text: string; agent: boolean; id: string | null; outcome: string | null }[] };
+type Chat = { chat: { text: string; agent: boolean; id: string | null; outcome: string | null; replyTo: string | null }[] };
 
 test("a group order becomes an Inbox draft; saving it posts one confirmation", async ({ page, seed }) => {
   const tag = String(Date.now()).slice(-3);
   const qty = 3 + (Number(tag) % 5);
   const sim = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `Gupta Traders ko Probe Cloth ${qty} pcs bhejna hai #${tag}` } } });
   expect(sim.status()).toBe(200);
+  const [msgId] = ((await sim.json()) as { ids: string[] }).ids;
 
   await page.goto("/inbox");
   const card = page.getByTestId("wa-draft").filter({ hasText: `Probe Cloth ${qty}` }).first();
@@ -33,7 +34,8 @@ test("a group order becomes an Inbox draft; saving it posts one confirmation", a
   await expect
     .poll(async () => {
       const r = (await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat;
-      return r.chat.filter((m) => m.agent && m.text.includes(`Probe Cloth ${qty} pcs`)).length;
+      // Replies to this message only: an earlier run can have the same quantity.
+      return r.chat.filter((m) => m.agent && m.replyTo === msgId).length;
     })
     .toBe(1);
   await page.goto("/inbox");
@@ -50,11 +52,12 @@ test("a dispatch approved by the owner's reply is saved and confirmed with the b
   await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "ok", replyTo: sentId } } });
   let chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
   expect(chat.find((m) => m.id === sentId)?.outcome).toMatch(/^draft/);
-  expect(chat.filter((m) => m.agent && m.text.includes("Probe Cloth 4 pcs"))).toHaveLength(0);
+  // Count only the agent's replies to this dispatch: the first test's order can also say "Probe Cloth 4 pcs".
+  expect(chat.filter((m) => m.agent && m.replyTo === sentId)).toHaveLength(0);
 
   await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{owner}", text: "👍", replyTo: sentId } } });
   chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
-  const confirmations = chat.filter((m) => m.agent && m.text.includes("Probe Cloth 4 pcs"));
+  const confirmations = chat.filter((m) => m.agent && m.replyTo === sentId);
   expect(confirmations).toHaveLength(1);
   // Hindi group: "✅ Gupta Traders: Probe Cloth 4 pcs भेजा, N pcs बाकी".
   expect(confirmations[0].text).toMatch(/^✅ Gupta Traders: Probe Cloth 4 pcs भेजा, \d+ pcs बाकी$/);

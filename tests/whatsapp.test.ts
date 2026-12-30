@@ -612,3 +612,25 @@ describe("one-to-one test mode (Meta's test number)", () => {
     expect(meta.direct).toHaveLength(0);
   });
 });
+
+describe("fake reader (CI and simulator)", () => {
+  it("picks the longest item name and ignores one- and two-letter names", async () => {
+    const out = await new FakeExtractor().extract({
+      kind: "order",
+      catalog: {
+        parties: [{ id: "g", name: "Gupta Traders", aliases: [] }],
+        items: [
+          { id: "p", name: "p", aliases: [] },
+          { id: "pr", name: "Probe", aliases: [] },
+          { id: "pc", name: "Probe Cloth", aliases: [] },
+        ],
+      },
+      text: "Gupta Traders ko Probe Cloth 6 pcs bhejna hai",
+      fromVoice: false,
+      today: "2026-12-29",
+      weekday: "Tuesday",
+      lang: "en",
+    });
+    expect(out.entries[0].lines).toEqual([expect.objectContaining({ item: expect.objectContaining({ as_written: "Probe Cloth" }), quantity: 6, unit: "pcs" })]);
+  });
+});
