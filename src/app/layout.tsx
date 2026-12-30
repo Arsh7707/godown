@@ -43,7 +43,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <ToastProvider>
           {children}
           {t && <TabBar labels={{ ...t.ui.tabs, nav: t.ui.nav }} />}
-          {mark !== null && <KeepFresh mark={mark} />}
+          {t && mark !== null && <KeepFresh mark={mark} label={t.ui.newChanges} />}
         </ToastProvider>
         <ServiceWorker />
       </body>
