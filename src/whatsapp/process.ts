@@ -34,7 +34,7 @@ import { planFor, readBackText, unclearText } from "./readback";
 import { agentMessage, chatHistory, firmBooks, mentionsAgent, withoutMention, type Assistant } from "./assistant";
 import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
-import { applyStatus, flushOutbound, queueOutbound } from "./outbound";
+import { applyStatus, flushOutbound, linkOwnMessage, queueOutbound } from "./outbound";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
 
@@ -212,6 +212,12 @@ async function groupUpdate(deps: AgentDeps, ev: EventRow, g: Record<string, unkn
 // ---------------------------------------------------------------- messages
 
 async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
+  // The agent's own message coming back (Periskope): nothing to read; its real id is kept so replies to it are found.
+  const own = ev.payload as { fromMe?: boolean; uniqueId?: string | null };
+  if (own.fromMe) {
+    const linked = ev.waMessageId && own.uniqueId ? await linkOwnMessage(deps.db, own.uniqueId, ev.waMessageId) : 0;
+    return { outcome: linked ? "own_message:linked" : "own_message" };
+  }
   if (!ev.waGroupId && deps.directTest && ev.senderPhone) ev = await asDirectChat(deps.db, ev);
   if (!ev.waGroupId) return { outcome: "not_a_group", state: "unrouted" };
   const [group] = await deps.db.select().from(whatsappGroups).where(eq(whatsappGroups.waGroupId, ev.waGroupId));
@@ -247,10 +253,11 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
   }
 
   // Spoken to: tagged, or in a one-to-one chat. The tag is not part of what is read.
-  const tagged = msg.kind === "text" && mentionsAgent(msg.text);
+  const tagged = (msg.kind === "text" && mentionsAgent(msg.text)) || msg.mentioned;
   let addressed = tagged || !!directPhone(group.waGroupId ?? "");
   if (tagged && msg.text) {
-    msg.text = withoutMention(msg.text);
+    // A real @mention is written as "@<number>" (sometimes a hidden id): dropped too.
+    msg.text = withoutMention(msg.mentioned ? msg.text.replace(/@\d{8,}\b[,:]?/g, " ") : msg.text);
     input.sourceText = msg.text ? displayScript(msg.text) : null;
   }
 

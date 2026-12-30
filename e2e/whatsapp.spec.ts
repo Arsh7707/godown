@@ -107,6 +107,17 @@ test("the webhook: Meta's handshake, and anything unsigned is refused and not st
   expect((await request.post(`${BASE}/api/whatsapp/webhook`, { data: body, headers: { "content-type": "application/json", "x-hub-signature-256": right } })).status()).toBe(200);
 });
 
+test("the Periskope webhook: reachable without a login, and anything unsigned is refused", async ({ playwright }) => {
+  // A fresh client with no session: Periskope never logs in.
+  const anon = await playwright.request.newContext();
+  const body = JSON.stringify({ event_type: "reaction.created", data: {} });
+  const post = (headers: Record<string, string>) => anon.post(`${BASE}/api/whatsapp/periskope`, { data: body, headers: { "content-type": "application/json", ...headers }, maxRedirects: 0 });
+  expect((await post({})).status()).toBe(401);
+  expect((await post({ "x-periskope-signature": createHmac("sha256", "not-the-key").update(body).digest("hex") })).status()).toBe(401);
+  expect((await post({ "x-periskope-signature": createHmac("sha256", "godown-periskope-simulator").update(body).digest("hex") })).status()).toBe(200);
+  await anon.dispose();
+});
+
 test("the admin page and simulator are for platform admins only", async ({ page, browser }) => {
   await page.goto("/admin/whatsapp");
   await expect(page.getByText("Mode:")).toBeVisible();

@@ -6,11 +6,11 @@
 import { inArray } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { whatsappEvents, whatsappWebhooks } from "@/db/schema";
-import { parseWebhook } from "./webhook";
+import { parseWebhook, type ParsedEvent } from "./webhook";
 
-export async function ingestWebhook(db: Db, body: unknown): Promise<{ webhookId: string; events: number; newEventIds: string[]; duplicates: number }> {
+export async function ingestWebhook(db: Db, body: unknown, parse: (body: unknown) => ParsedEvent[] = parseWebhook): Promise<{ webhookId: string; events: number; newEventIds: string[]; duplicates: number }> {
   const [hook] = await db.insert(whatsappWebhooks).values({ body: body ?? {} }).returning({ id: whatsappWebhooks.id });
-  const parsed = parseWebhook(body);
+  const parsed = parse(body);
   if (!parsed.length) return { webhookId: hook.id, events: 0, newEventIds: [], duplicates: 0 };
   const inserted = await db
     .insert(whatsappEvents)

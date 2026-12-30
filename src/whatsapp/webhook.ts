@@ -101,6 +101,8 @@ export interface GroupMessage {
   mimeType: string | null;
   /** The message this one replies to (quotes). */
   replyTo: string | null;
+  /** The agent was tagged as a real @mention (Periskope says so; Meta only has the text). */
+  mentioned: boolean;
 }
 
 export function readMessage(payload: Obj): GroupMessage {
@@ -114,5 +116,6 @@ export function readMessage(payload: Obj): GroupMessage {
     mediaId: str(media.id),
     mimeType: str(media.mime_type),
     replyTo: str(obj(m.context).id) ?? str(obj(m.context).message_id),
+    mentioned: payload.mentioned === true,
   };
 }

@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import * as s from "@/db/schema";
+import type { Db } from "@/db/types";
+import { freshDb, makeCompany } from "./helpers";
+import { PeriskopeApi, parsePeriskope, phoneOfChatId, signPeriskope, verifyPeriskope } from "@/whatsapp/periskope";
+import { readMessage } from "@/whatsapp/webhook";
+import { ingestWebhook } from "@/whatsapp/ingest";
+import { MetaError, SimulatorMeta, metaApi, periskopeSecret, whatsappProvider } from "@/whatsapp/meta";
+import { processDue, type AgentDeps } from "@/whatsapp/process";
+import { periskopeBody, type PeriskopeSimMessage } from "@/whatsapp/simulator";
+import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@/whatsapp/fake-ai";
+import { getPending } from "@/ledger/service";
+import { READBACK_MARK } from "@/whatsapp/readback";
+
+vi.mock("server-only", () => ({}));
+
+const GROUP = "120363111111111111@g.us";
+const OWNER = "+919800000001";
+const STAFF = "+919800000002";
+const BOT = "+919811111111";
+
+describe("Periskope signature", () => {
+  const key = "signing-key";
+  const body = JSON.stringify({ event_type: "message.created", data: { body: "hi" } });
+  it("accepts the HMAC-SHA256 of the body, in hex or base64, with or without sha256=", () => {
+    const hex = signPeriskope(body, key);
+    expect(verifyPeriskope(body, hex, key)).toBe(true);
+    expect(verifyPeriskope(body, `sha256=${hex}`, key)).toBe(true);
+    expect(verifyPeriskope(body, Buffer.from(hex, "hex").toString("base64"), key)).toBe(true);
+  });
+  it("accepts a signature over the re-stringified body (their sample signs it that way)", () => {
+    const pretty = JSON.stringify(JSON.parse(body), null, 2);
+    expect(verifyPeriskope(pretty, signPeriskope(body, key), key)).toBe(true);
+  });
+  it("refuses a wrong key, a changed body, a missing or junk header", () => {
+    expect(verifyPeriskope(body, signPeriskope(body, "other"), key)).toBe(false);
+    expect(verifyPeriskope(body.replace("hi", "ho"), signPeriskope(body, key), key)).toBe(false);
+    expect(verifyPeriskope(body, null, key)).toBe(false);
+    expect(verifyPeriskope(body, "not-a-signature", key)).toBe(false);
+    expect(verifyPeriskope(body, signPeriskope(body, key), "")).toBe(false);
+  });
+  it("live mode has no key unless set; the simulator has a test one", () => {
+    expect(periskopeSecret({ WHATSAPP_MODE: "live" })).toBeNull();
+    expect(periskopeSecret({ WHATSAPP_MODE: "live", PERISKOPE_SIGNING_KEY: "k" })).toBe("k");
+    expect(periskopeSecret({})).toBeTruthy();
+  });
+});
+
+describe("Periskope messages", () => {
+  it("a group text: group, sender phone, id, quoted message, mention of the bot", () => {
+    const { id, body } = periskopeBody({ group: GROUP, from: STAFF, text: "@919811111111 kitna pending?", replyTo: "true_X", mentions: [BOT] });
+    const [e] = parsePeriskope(body, BOT);
+    expect(e).toMatchObject({ type: "message", dedupeKey: `msg:${id}`, waGroupId: GROUP, waMessageId: id, senderPhone: STAFF });
+    expect(readMessage(e.payload)).toMatchObject({ kind: "text", text: "@919811111111 kitna pending?", replyTo: "true_X", mentioned: true });
+  });
+  it("a mention of someone else is not a mention of the bot", () => {
+    const [e] = parsePeriskope(periskopeBody({ group: GROUP, from: STAFF, text: "hi", mentions: [OWNER] }).body, BOT);
+    expect(readMessage(e.payload).mentioned).toBe(false);
+  });
+  it("photos and voice notes carry their download link as the media id", () => {
+    const [img] = parsePeriskope(periskopeBody({ group: GROUP, from: STAFF, image: "slip-order.jpg", caption: "Sharma" }).body);
+    expect(readMessage(img.payload)).toMatchObject({ kind: "image", mediaId: "slip-order.jpg", text: "Sharma", mimeType: "image/jpeg" });
+    const [voice] = parsePeriskope(periskopeBody({ group: GROUP, from: STAFF, audio: "voice-order.ogg" }).body);
+    expect(readMessage(voice.payload)).toMatchObject({ kind: "audio", mediaId: "voice-order.ogg" });
+  });
+  it("a one-to-one chat has no group, and the sender is the chat", () => {
+    const [e] = parsePeriskope(periskopeBody({ from: STAFF, text: "hello" }).body);
+    expect(e).toMatchObject({ waGroupId: null, senderPhone: STAFF });
+  });
+  it("the bot's own message is marked, with no sender", () => {
+    const [e] = parsePeriskope(periskopeBody({ group: GROUP, from: BOT, text: "📝", fromMe: true, uniqueId: "u-1" }).body);
+    expect(e).toMatchObject({ senderPhone: null, payload: expect.objectContaining({ fromMe: true, uniqueId: "u-1" }) });
+  });
+  it("a hidden member id is kept, but is not a phone", () => {
+    const [e] = parsePeriskope(periskopeBody({ group: GROUP, from: STAFF, text: "x", hiddenSender: true }).body);
+    expect(e.senderPhone).toBeNull();
+    expect(phoneOfChatId("919800000002@c.us")).toBe(STAFF);
+    expect(phoneOfChatId("1234567890@lid")).toBeNull();
+  });
+  it("delivery acks become statuses; other events and junk give nothing", () => {
+    expect(parsePeriskope({ event_type: "message.ack.updated", data: { message_id: "m1", chat_id: GROUP, ack: 3 } })[0]).toMatchObject({ type: "status", waMessageId: "m1", payload: { status: { status: "read" } } });
+    expect(parsePeriskope({ event_type: "reaction.created", data: {} })).toEqual([]);
+    for (const junk of [null, 1, "x", [], { data: 5 }]) expect(parsePeriskope(junk)).toEqual([]);
+  });
+});
+
+describe("Periskope sending", () => {
+  function fake(responses: { status: number; body: unknown }[]) {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      const r = responses.shift()!;
+      return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    return { calls, f };
+  }
+
+  it("sends to the chat, quoting the message, and returns the id replies will quote", async () => {
+    const { calls, f } = fake([{ status: 200, body: { status: "sent", unique_id: "u1", message: { message_id: "true_G_ABC" } } }]);
+    const api = new PeriskopeApi({ apiKey: "key", phone: "+91 98111 11111", fetch: f });
+    expect(await api.sendGroupText(GROUP, "hello", "true_Q")).toEqual({ messageId: "true_G_ABC" });
+    expect(calls[0].url).toBe("https://api.periskope.app/v1/message/send-sync");
+    expect(calls[0].init.headers).toMatchObject({ authorization: "Bearer key", "x-phone": "919811111111" });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ chat_id: GROUP, message: "hello", reply_to: "true_Q" });
+  });
+  it("a queued send gives Periskope's provisional id; one-to-one goes to the phone's chat", async () => {
+    const { calls, f } = fake([{ status: 200, body: { status: "queued", unique_id: "u2" } }]);
+    const api = new PeriskopeApi({ apiKey: "k", phone: "919811111111", fetch: f });
+    expect(await api.sendDirectText(STAFF, "hi")).toEqual({ messageId: "u2" });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ chat_id: "919800000002@c.us", message: "hi" });
+  });
+  it("busy or down is tried again; a refusal is not; groups are made on the phone", async () => {
+    const api = (status: number) => new PeriskopeApi({ apiKey: "k", phone: "9", fetch: fake([{ status, body: { message: "nope" } }]).f });
+    await expect(api(503).sendGroupText(GROUP, "x")).rejects.toMatchObject({ retryable: true });
+    await expect(api(401).sendGroupText(GROUP, "x")).rejects.toMatchObject({ retryable: false });
+    await expect(api(200).createGroup()).rejects.toBeInstanceOf(MetaError);
+  });
+  it("chosen by WHATSAPP_PROVIDER when live, and needs its key and number", () => {
+    expect(whatsappProvider({})).toBe("meta");
+    expect(metaApi({ WHATSAPP_PROVIDER: "periskope" }).mode).toBe("simulator");
+    expect(() => metaApi({ WHATSAPP_MODE: "live", WHATSAPP_PROVIDER: "periskope" })).toThrow(/PERISKOPE_API_KEY/);
+    expect(metaApi({ WHATSAPP_MODE: "live", WHATSAPP_PROVIDER: "periskope", PERISKOPE_API_KEY: "k", PERISKOPE_PHONE: "9" })).toBeInstanceOf(PeriskopeApi);
+  });
+});
+
+/** The simulator, recording what the agent says, with ids like Periskope's (or only provisional ones, when queued). */
+class RecordingMeta extends SimulatorMeta {
+  sent: { to: string; text: string; replyTo: string | null; id: string }[] = [];
+  queued = false;
+  private n = 0;
+  async sendGroupText(to: string, text: string, replyTo?: string | null) {
+    const id = this.queued ? `unique-${++this.n}` : `true_${to}_BOT${++this.n}`;
+    this.sent.push({ to, text, replyTo: replyTo ?? null, id });
+    return { messageId: id };
+  }
+}
+
+describe("a firm's existing group through Periskope", () => {
+  let db: Db;
+  let co: Awaited<ReturnType<typeof makeCompany>>;
+  let meta: RecordingMeta;
+  let deps: AgentDeps;
+
+  async function post(m: PeriskopeSimMessage) {
+    const { id, body } = periskopeBody(m);
+    const r = await ingestWebhook(db, body, (b) => parsePeriskope(b, BOT));
+    await processDue(deps);
+    return { id, ...r };
+  }
+  const outcome = async (waMessageId: string) => (await db.select().from(s.whatsappEvents).where(eq(s.whatsappEvents.waMessageId, waMessageId)))[0]?.outcome;
+
+  beforeEach(async () => {
+    db = await freshDb();
+    co = await makeCompany(db);
+    meta = new RecordingMeta();
+    deps = {
+      db,
+      meta,
+      files: { put: async () => {} },
+      readers: () => ({ reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 5000 }, classifier: new FakeClassifier(), assistant: new FakeAssistant() }),
+    };
+    await db.insert(s.whatsappGroups).values({ companyId: co.company.id, waGroupId: GROUP, language: "en" });
+  });
+
+  it("e2e: order → read-back → owner replies ok to it → order saved, one confirmation", async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    expect(readBack).toMatchObject({ to: GROUP, replyTo: order.id });
+    // Periskope echoes the bot's own message: nothing is read or answered.
+    const echo = await post({ group: GROUP, from: BOT, text: readBack.text, fromMe: true, id: readBack.id });
+    expect(await outcome(echo.id)).toBe("own_message");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: readBack.id });
+    const [d] = await db.select().from(s.whatsappDrafts);
+    expect(d).toMatchObject({ state: "approved", decidedVia: "reply" });
+    const pending = await getPending(db, co.owner, { partyId: co.gupta.id });
+    expect(pending.byParty[0].balance).toBe(500);
+    expect(meta.sent.filter((m) => !m.text.startsWith(READBACK_MARK))).toEqual([{ to: GROUP, text: expect.stringMatching(/^✅ Order/), replyTo: order.id, id: expect.any(String) }]);
+  });
+
+  it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {
+    meta.queued = true;
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent[0];
+    expect(readBack.id).toBe("unique-1");
+    const realId = `true_${GROUP}_REAL1`;
+    const echo = await post({ group: GROUP, from: BOT, text: readBack.text, fromMe: true, id: realId, uniqueId: "unique-1" });
+    expect(await outcome(echo.id)).toBe("own_message:linked");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: realId });
+    const [d] = await db.select().from(s.whatsappDrafts);
+    expect(d.state).toBe("approved");
+  });
+
+  it("a real @mention of the bot is talking to it: answered once, tag left out of the question", async () => {
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.sent[0].id });
+    meta.sent = [];
+    const q = await post({ group: GROUP, from: STAFF, text: "@919811111111 Gupta Traders ka kya haal hai?", mentions: [BOT] });
+    expect(meta.sent).toEqual([{ to: GROUP, text: "Gupta Traders: D-4012 5 pcs", replyTo: q.id, id: expect.any(String) }]);
+    expect(await outcome(q.id)).toBe("assistant");
+  });
+
+  it("group chatter gets nothing, and an unknown group is kept untouched", async () => {
+    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai" });
+    const other = await post({ group: "120363999999999999@g.us", from: STAFF, text: "Gupta Traders ko D-4012 5 pcs" });
+    expect(meta.sent).toEqual([]);
+    expect(await outcome(other.id)).toBe("unknown_group");
+  });
+
+  it("a member WhatsApp hides the number of is never read by the AI, but shown for review (never lost)", async () => {
+    const m = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai", hiddenSender: true });
+    expect(await outcome(m.id)).toBe("unknown_sender");
+    const [d] = await db.select().from(s.whatsappDrafts);
+    expect(d).toMatchObject({ state: "pending", waMessageId: m.id });
+    expect(meta.sent).toEqual([]);
+  });
+
+  it("the same message delivered twice is kept and handled once", async () => {
+    const first = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const again = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai", id: first.id });
+    expect(again.duplicates).toBe(1);
+    expect(await db.select().from(s.whatsappDrafts)).toHaveLength(1);
+  });
+});

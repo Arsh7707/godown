@@ -79,3 +79,40 @@ export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
 export function fillPhones(from: string, phones: Record<string, string>) {
   return from.replace(/^\{(\w+)\}$/, (_, k: string) => phones[k] ?? from);
 }
+
+/** A message as Periskope's webhook sends it (message.created), for the Periskope route and its tests. */
+export interface PeriskopeSimMessage extends Partial<SimMessage> {
+  /** Group chat id ("…@g.us"); empty = a one-to-one chat with the bot. */
+  group?: string;
+  from: string;
+  /** Tag these numbers as real @mentions. */
+  mentions?: string[];
+  /** The bot's own message coming back. */
+  fromMe?: boolean;
+  /** Periskope's provisional id (what a "queued" send returned). */
+  uniqueId?: string;
+  /** A member without a phone (WhatsApp's hidden ids). */
+  hiddenSender?: boolean;
+}
+
+export function periskopeBody(m: PeriskopeSimMessage) {
+  const from = m.from.replace(/\D/g, "");
+  const chatId = m.group || `${from}@c.us`;
+  const id = m.id ?? `true_${chatId}_${randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}_${from}@c.us`;
+  const file = m.image ?? m.audio;
+  const data: Record<string, unknown> = {
+    message_id: id,
+    unique_id: m.uniqueId ?? randomUUID(),
+    chat_id: chatId,
+    from_me: !!m.fromMe,
+    ...(m.hiddenSender ? { author: `${from}@lid` } : { sender_phone: `${from}@c.us`, author: `${from}@c.us` }),
+    body: m.text ?? m.caption ?? "",
+    message_type: m.image ? "image" : m.audio ? "ptt" : "chat",
+    has_media: !!file,
+    ...(file ? { media: { path: file, mimetype: m.audio ? "audio/ogg; codecs=opus" : "image/jpeg", size: 1000 } } : {}),
+    ...(m.replyTo ? { quoted_message_id: m.replyTo } : {}),
+    ...(m.mentions?.length ? { mentioned_ids: m.mentions.map((p) => `${p.replace(/\D/g, "")}@c.us`) } : {}),
+    timestamp: new Date().toISOString(),
+  };
+  return { id, body: { event_type: "message.created", org_id: "sim-org", timestamp: new Date().toISOString(), data } };
+}
