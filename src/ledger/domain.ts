@@ -163,8 +163,13 @@ export const OVERDUE_AFTER_DAYS = 4;
  */
 export function isOverdue(l: LineState, today: string): boolean {
   if (balance(l) === 0) return false;
-  if (l.promisedDate) return today > l.promisedDate;
-  return daysOld(l, today) > OVERDUE_AFTER_DAYS;
+  return isPastDue(l, today);
+}
+
+/** The date half of the overdue rule, for something known to have a balance. */
+export function isPastDue(o: Pick<LineState, "orderDate" | "promisedDate">, today: string): boolean {
+  if (o.promisedDate) return today > o.promisedDate;
+  return daysOld(o, today) > OVERDUE_AFTER_DAYS;
 }
 
 export interface PendingRow {

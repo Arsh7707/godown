@@ -2,15 +2,18 @@
  * Read models for the Pending and Order screens.
  */
 import { displayTaxId } from "@/lib/india";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
-import { allocations, dispatchLines, dispatchRevisions, dispatches, items, orderLines, orderLineVersions, orderRevisions, orders, parties, users } from "@/db/schema";
+import { allocations, dispatchLines, dispatchRevisions, dispatches, orderLines, orderLineVersions, orderRevisions, orders, parties, users } from "@/db/schema";
 import { todayIST } from "@/lib/dates";
 import { toCenti } from "@/lib/qty";
 import { LedgerError } from "@/lib/errors";
 import { unitKey, unitLabel } from "@/lib/units";
-import { balance, cancelledQty, daysOld, isOverdue } from "./domain";
-import { currentDispatchRevisions, currentOrderRevisions, loadState } from "./state";
+import { ORDERS_PER_PAGE } from "@/lib/paging";
+import { searchList } from "@/lib/search";
+import { balance, cancelledQty, daysOld, isOverdue, isPastDue } from "./domain";
+import { firmItems, firmParties } from "./names";
+import { countingDispatches, currentDispatchRevisions, isCurrentDispatch, isCurrentOrder, loadLines, sentByOrderLine } from "./state";
 import { canChange, stockOf, type Ctx } from "./service";
 
 export interface PendingItemRow {
@@ -41,10 +44,10 @@ export interface PendingItem extends PendingItemRow {
 /** Open balances by party (per item; units differ so they are never added across items) and by item. */
 export async function pendingOverview(db: Db, ctx: Ctx, opts: { includeSettled?: boolean } = {}) {
   const today = todayIST(ctx.now);
-  const { lines } = await loadState(db, ctx.companyId);
-  const [ps, its] = await Promise.all([
-    db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId)),
-    db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx))),
+  const [lines, ps, its] = await Promise.all([
+    loadLines(db, ctx.companyId, { openOnly: !opts.includeSettled }),
+    firmParties(db, ctx.companyId),
+    firmItems(db, stockOf(ctx)),
   ]);
   const partyName = new Map(ps.map((p) => [p.id, p.name]));
   const item = new Map(its.map((i) => [i.id, i]));
@@ -53,7 +56,6 @@ export async function pendingOverview(db: Db, ctx: Ctx, opts: { includeSettled?:
   const byItem = new Map<string, PendingItem & { partySet: Set<string> }>();
   for (const l of lines) {
     const b = balance(l);
-    if (!b && !opts.includeSettled) continue;
     const it = item.get(l.itemId)!;
     const age = b ? daysOld(l, today) : null;
     const overdue = isOverdue(l, today) ? 1 : 0;
@@ -94,8 +96,7 @@ export async function partyOrders(db: Db, ctx: Ctx, partyId: string) {
   const today = todayIST(ctx.now);
   const [party] = await db.select().from(parties).where(and(eq(parties.id, partyId), eq(parties.companyId, ctx.companyId)));
   if (!party) throw new LedgerError("NOT_FOUND", "Party not found");
-  const { lines } = await loadState(db, ctx.companyId, { partyId });
-  const its = await db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx)));
+  const [lines, its] = await Promise.all([loadLines(db, ctx.companyId, { partyId }), firmItems(db, stockOf(ctx))]);
   const item = new Map(its.map((i) => [i.id, i]));
   const ordersById = new Map<string, { orderId: string; orderDate: string; promisedDate: string | null; status: string; daysOld: number; overdue: boolean; lines: (PendingItemRow & { cancelled: number })[] }>();
   for (const l of lines) {
@@ -125,17 +126,19 @@ export interface OrderListRow {
   lines: (PendingItemRow & { cancelled: number })[];
 }
 
-/** Every order of the firm, newest first, with each line's ordered / sent / balance (for the Orders list). */
-export async function orderList(db: Db, ctx: Ctx): Promise<OrderListRow[]> {
+/** Orders, newest first, with each line's ordered / sent / balance. Every order of the firm, or just `orderIds`. */
+export async function orderList(db: Db, ctx: Ctx, opts: { orderIds?: string[] } = {}): Promise<OrderListRow[]> {
+  if (opts.orderIds && !opts.orderIds.length) return [];
   const today = todayIST(ctx.now);
-  const { lines } = await loadState(db, ctx.companyId);
-  const [ps, its] = await Promise.all([
-    db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId)),
-    db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx))),
+  const [lines, ps, its] = await Promise.all([
+    loadLines(db, ctx.companyId, { orderIds: opts.orderIds }),
+    firmParties(db, ctx.companyId),
+    firmItems(db, stockOf(ctx)),
   ]);
   const partyName = new Map(ps.map((p) => [p.id, p.name]));
   const item = new Map(its.map((i) => [i.id, i]));
-  const byOrder = new Map<string, OrderListRow & { lineNos: number[] }>();
+  const byOrder = new Map<string, OrderListRow>();
+  // Lines come oldest order first and by line number within an order.
   for (const l of lines) {
     const o = byOrder.get(l.orderId) ?? {
       orderId: l.orderId,
@@ -147,17 +150,131 @@ export async function orderList(db: Db, ctx: Ctx): Promise<OrderListRow[]> {
       daysOld: daysOld(l, today),
       overdue: false,
       lines: [],
-      lineNos: [],
     };
     const it = item.get(l.itemId)!;
     o.lines.push({ itemId: l.itemId, unitCode: l.unit ?? null, itemName: it.name, unit: unitLabel(l.unit, it.unit), ordered: l.ordered, sent: l.dispatched, balance: balance(l), cancelled: cancelledQty(l) });
-    o.lineNos.push(l.lineNo);
     o.overdue ||= isOverdue(l, today);
     byOrder.set(l.orderId, o);
   }
-  return [...byOrder.values()]
-    .map(({ lineNos, ...o }) => ({ ...o, lines: o.lines.map((x, i) => [lineNos[i], x] as const).sort((a, b) => a[0] - b[0]).map(([, x]) => x) }))
+  // Newest entered first, so that is the order within a day and party.
+  return [...byOrder.values()].reverse().sort((a, b) => b.orderDate.localeCompare(a.orderDate) || a.partyName.localeCompare(b.partyName));
+}
+
+interface OrderSummary {
+  orderId: string;
+  partyId: string;
+  partyName: string;
+  itemIds: string[];
+  orderDate: string;
+  daysOld: number;
+  status: "open" | "done" | "cancelled";
+  overdue: boolean;
+}
+
+/** One small row per order (SQL adds up what is left), in list order: what filtering, counting and search need. */
+async function orderSummaries(db: Db, ctx: Ctx): Promise<OrderSummary[]> {
+  const today = todayIST(ctx.now);
+  const sent = sentByOrderLine(db, ctx.companyId);
+  const [rows, ps] = await Promise.all([
+    db
+      .select({
+        orderId: orderRevisions.orderId,
+        partyId: orderRevisions.partyId,
+        orderDate: orderRevisions.orderDate,
+        promisedDate: orderRevisions.promisedDate,
+        status: orderRevisions.status,
+        hasLeft: sql<boolean>`bool_or(${orderLineVersions.quantity} > coalesce(${sent.quantity}, 0))`,
+        itemIds: sql<string>`string_agg(${orderLineVersions.itemId}::text, ',')`,
+      })
+      .from(orderRevisions)
+      .innerJoin(orderLineVersions, eq(orderLineVersions.orderRevisionId, orderRevisions.id))
+      .innerJoin(orders, eq(orders.id, orderRevisions.orderId))
+      .leftJoin(sent, eq(sent.orderLineId, orderLineVersions.orderLineId))
+      .where(and(eq(orderRevisions.companyId, ctx.companyId), isCurrentOrder(db)))
+      .groupBy(orderRevisions.id, orders.id)
+      .orderBy(desc(orderRevisions.orderDate), desc(orders.createdAt), desc(orders.id)),
+    firmParties(db, ctx.companyId),
+  ]);
+  const partyName = new Map(ps.map((p) => [p.id, p.name]));
+  return rows
+    .map((r) => {
+      const left = r.status === "open" && r.hasLeft;
+      return {
+        orderId: r.orderId,
+        partyId: r.partyId,
+        partyName: partyName.get(r.partyId) ?? "?",
+        itemIds: r.itemIds.split(","),
+        orderDate: r.orderDate,
+        daysOld: daysOld(r, today),
+        status: r.status === "cancelled" ? ("cancelled" as const) : left ? ("open" as const) : ("done" as const),
+        overdue: left && isPastDue(r, today),
+      };
+    })
     .sort((a, b) => b.orderDate.localeCompare(a.orderDate) || a.partyName.localeCompare(b.partyName));
+}
+
+/** The full rows for these orders, in the order asked. */
+async function orderRows(db: Db, ctx: Ctx, orderIds: string[]) {
+  const rows = new Map((await orderList(db, ctx, { orderIds })).map((o) => [o.orderId, o]));
+  return orderIds.map((id) => rows.get(id)!);
+}
+
+export type OrderFilter = "open" | "done" | "cancelled" | "all";
+/** Most rows one request returns (a screen reloading everything it had shown). */
+const MAX_ORDERS_PER_REQUEST = 500;
+
+export interface OrderPage {
+  orders: OrderListRow[];
+  /** How many orders each filter holds, before the search. */
+  counts: Record<OrderFilter, number>;
+  /** Where the next page starts; null on the last one. */
+  nextOffset: number | null;
+  filter: OrderFilter;
+  q: string;
+  itemId?: string;
+  itemName?: string;
+}
+
+/** One page of the Orders list. The filter and search apply to every order, not only those on screen. */
+export async function orderPage(
+  db: Db,
+  ctx: Ctx,
+  opts: { filter?: OrderFilter; q?: string; itemId?: string; offset?: number; limit?: number } = {},
+): Promise<OrderPage> {
+  const { filter = "open", q = "", itemId, offset = 0 } = opts;
+  const limit = Math.min(Math.max(opts.limit ?? ORDERS_PER_PAGE, 1), MAX_ORDERS_PER_REQUEST);
+  const [all, its] = await Promise.all([orderSummaries(db, ctx), firmItems(db, stockOf(ctx))]);
+  const itemName = new Map(its.map((i) => [i.id, i.name]));
+  const scoped = itemId ? all.filter((o) => o.itemIds.includes(itemId)) : all;
+  const counts = { open: 0, done: 0, cancelled: 0, all: scoped.length };
+  for (const o of scoped) counts[o.status]++;
+  const found = searchList(
+    filter === "all" ? scoped : scoped.filter((o) => o.status === filter),
+    q,
+    (o) => [o.partyName, ...o.itemIds.map((id) => itemName.get(id))],
+  );
+  const end = offset + limit;
+  return {
+    orders: await orderRows(db, ctx, found.slice(offset, end).map((o) => o.orderId)),
+    counts,
+    nextOffset: end < found.length ? end : null,
+    filter,
+    q,
+    itemId,
+    itemName: itemId && scoped.length ? itemName.get(itemId) : undefined,
+  };
+}
+
+/** What Home shows about open orders: how many, how many overdue, for how many parties, and the three waiting longest. */
+export async function openOrderSummary(db: Db, ctx: Ctx) {
+  const open = (await orderSummaries(db, ctx)).filter((o) => o.status === "open");
+  const oldest = [...open].sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.daysOld - a.daysOld).slice(0, 3);
+  return {
+    open: open.length,
+    overdue: open.filter((o) => o.overdue).length,
+    parties: new Set(open.map((o) => o.partyId)).size,
+    oldest: await orderRows(db, ctx, oldest.map((o) => o.orderId)),
+  };
 }
 
 /** A dispatch's current version, to pre-fill the edit form. */
@@ -218,38 +335,39 @@ export async function orderDetail(db: Db, ctx: Ctx, orderId: string) {
   if (!order) throw new LedgerError("NOT_FOUND", "Order not found");
   const revs = await db.select().from(orderRevisions).where(eq(orderRevisions.orderId, orderId)).orderBy(asc(orderRevisions.rev));
   const cur = revs[revs.length - 1];
-  const [{ lines }, [party], its, us] = await Promise.all([
-    loadState(db, ctx.companyId, { orderId }),
+  const [lines, [party], its, us] = await Promise.all([
+    loadLines(db, ctx.companyId, { orderId }),
     db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.id, cur.partyId)),
-    db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx))),
+    firmItems(db, stockOf(ctx)),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.companyId, ctx.companyId)),
   ]);
   const item = new Map(its.map((i) => [i.id, i]));
   const userName = new Map(us.map((u) => [u.id, u.name]));
 
   // Allocations to this order's lines from current, active dispatch revisions.
-  const activeRevs = new Map((await currentDispatchRevisions(db, ctx.companyId)).filter((r) => r.status === "active").map((r) => [r.id, r]));
-  const lineIds = lines.map((l) => l.orderLineId);
-  const allocs = lineIds.length
-    ? await db
-        .select({
-          quantity: allocations.quantity,
-          orderLineId: allocations.orderLineId,
-          revisionId: dispatchLines.dispatchRevisionId,
-          itemId: dispatchLines.itemId,
-          lineUnit: dispatchLines.unit,
-          dispatchCreatedBy: dispatches.createdBy,
-          dispatchCreatedAt: dispatches.createdAt,
-        })
-        .from(allocations)
-        .innerJoin(dispatchLines, eq(dispatchLines.id, allocations.dispatchLineId))
-        .innerJoin(dispatchRevisions, eq(dispatchRevisions.id, dispatchLines.dispatchRevisionId))
-        .innerJoin(dispatches, eq(dispatches.id, dispatchRevisions.dispatchId))
-        .where(inArray(allocations.orderLineId, lineIds))
-    : [];
+  const allocs = await db
+    .select({
+      quantity: allocations.quantity,
+      itemId: dispatchLines.itemId,
+      lineUnit: dispatchLines.unit,
+      revision: getTableColumns(dispatchRevisions),
+      dispatchCreatedBy: dispatches.createdBy,
+      dispatchCreatedAt: dispatches.createdAt,
+    })
+    .from(orderLines)
+    .innerJoin(allocations, eq(allocations.orderLineId, orderLines.id))
+    .innerJoin(dispatchLines, eq(dispatchLines.id, allocations.dispatchLineId))
+    .innerJoin(dispatchRevisions, eq(dispatchRevisions.id, dispatchLines.dispatchRevisionId))
+    .innerJoin(dispatches, eq(dispatches.id, dispatchRevisions.dispatchId))
+    .where(and(eq(orderLines.orderId, orderId), countingDispatches(db, ctx.companyId)))
+    .orderBy(asc(allocations.createdAt), asc(allocations.id));
 
   // Every version's lines, to say what each correction changed.
-  const versions = await db.select().from(orderLineVersions).where(inArray(orderLineVersions.orderRevisionId, revs.map((r) => r.id)));
+  const versions = await db
+    .select(getTableColumns(orderLineVersions))
+    .from(orderLineVersions)
+    .innerJoin(orderRevisions, eq(orderRevisions.id, orderLineVersions.orderRevisionId))
+    .where(eq(orderRevisions.orderId, orderId));
   const partyIds = [...new Set(revs.map((r) => r.partyId))];
   const partyName = new Map((partyIds.length > 1 ? await db.select({ id: parties.id, name: parties.name }).from(parties).where(inArray(parties.id, partyIds)) : []).map((p) => [p.id, p.name]));
   const linesOf = (revId: string) => new Map(versions.filter((v) => v.orderRevisionId === revId).map((v) => [v.orderLineId, v]));
@@ -284,8 +402,7 @@ export async function orderDetail(db: Db, ctx: Ctx, orderId: string) {
     };
   });
   for (const a of allocs) {
-    const r = activeRevs.get(a.revisionId);
-    if (!r) continue; // superseded or cancelled dispatch
+    const r = a.revision;
     const it = item.get(a.itemId)!;
     events.push({
       at: r.createdAt,
@@ -362,27 +479,35 @@ export async function dispatchList(
   ctx: Ctx,
   opts: { partyId?: string; dispatchId?: string; includeCancelled?: boolean; limit?: number } = {},
 ): Promise<DispatchSummary[]> {
-  let revs = await currentDispatchRevisions(db, ctx.companyId, opts.dispatchId);
-  if (!opts.includeCancelled) revs = revs.filter((r) => r.status === "active");
-  if (opts.partyId) revs = revs.filter((r) => r.partyId === opts.partyId);
-  revs.sort((a, b) => b.dispatchDate.localeCompare(a.dispatchDate) || b.createdAt.getTime() - a.createdAt.getTime());
-  revs = revs.slice(0, opts.limit ?? 200);
+  const revs = await db
+    .select()
+    .from(dispatchRevisions)
+    .where(
+      and(
+        eq(dispatchRevisions.companyId, ctx.companyId),
+        opts.dispatchId ? eq(dispatchRevisions.dispatchId, opts.dispatchId) : undefined,
+        opts.partyId ? eq(dispatchRevisions.partyId, opts.partyId) : undefined,
+        opts.includeCancelled ? undefined : eq(dispatchRevisions.status, "active"),
+        isCurrentDispatch(db),
+      ),
+    )
+    .orderBy(desc(dispatchRevisions.dispatchDate), desc(dispatchRevisions.createdAt))
+    .limit(opts.limit ?? 200);
   if (!revs.length) return [];
 
   const revIds = revs.map((r) => r.id);
   const [lines, heads, ps, its, us] = await Promise.all([
     db.select().from(dispatchLines).where(inArray(dispatchLines.dispatchRevisionId, revIds)),
     db.select().from(dispatches).where(inArray(dispatches.id, revs.map((r) => r.dispatchId))),
-    db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId)),
-    db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockOf(ctx))),
+    firmParties(db, ctx.companyId),
+    firmItems(db, stockOf(ctx)),
     db.select({ id: users.id, name: users.name }).from(users).where(eq(users.companyId, ctx.companyId)),
   ]);
-  const allocs = lines.length
-    ? await db
-        .select({ dispatchLineId: allocations.dispatchLineId, quantity: allocations.quantity })
-        .from(allocations)
-        .where(inArray(allocations.dispatchLineId, lines.map((l) => l.id)))
-    : [];
+  const allocs = await db
+    .select({ dispatchLineId: allocations.dispatchLineId, quantity: allocations.quantity })
+    .from(allocations)
+    .innerJoin(dispatchLines, eq(dispatchLines.id, allocations.dispatchLineId))
+    .where(inArray(dispatchLines.dispatchRevisionId, revIds));
   const allocated = new Map<string, number>();
   for (const a of allocs) allocated.set(a.dispatchLineId, (allocated.get(a.dispatchLineId) ?? 0) + toCenti(a.quantity));
   const head = new Map(heads.map((h) => [h.id, h]));
@@ -421,22 +546,19 @@ export async function dispatchDetail(db: Db, ctx: Ctx, dispatchId: string) {
   const [summary] = await dispatchList(db, ctx, { dispatchId, includeCancelled: true });
   const revs = await db.select().from(dispatchRevisions).where(eq(dispatchRevisions.dispatchId, dispatchId)).orderBy(asc(dispatchRevisions.rev));
   const cur = revs[revs.length - 1];
-  const lines = await db.select().from(dispatchLines).where(eq(dispatchLines.dispatchRevisionId, cur.id));
-  const allocs = lines.length
-    ? await db
-        .select({ quantity: allocations.quantity, itemId: dispatchLines.itemId, unit: dispatchLines.unit, orderId: orderLines.orderId })
-        .from(allocations)
-        .innerJoin(dispatchLines, eq(dispatchLines.id, allocations.dispatchLineId))
-        .innerJoin(orderLines, eq(orderLines.id, allocations.orderLineId))
-        .where(inArray(allocations.dispatchLineId, lines.map((l) => l.id)))
-    : [];
-  const orderRevs = allocs.length ? await currentOrderRevisions(db, ctx.companyId) : [];
-  const orderDate = new Map(orderRevs.map((r) => [r.orderId, r.orderDate]));
+  const allocs = await db
+    .select({ quantity: allocations.quantity, itemId: dispatchLines.itemId, unit: dispatchLines.unit, orderId: orderLines.orderId, orderDate: orderRevisions.orderDate })
+    .from(dispatchLines)
+    .innerJoin(allocations, eq(allocations.dispatchLineId, dispatchLines.id))
+    .innerJoin(orderLines, eq(orderLines.id, allocations.orderLineId))
+    .innerJoin(orderRevisions, and(eq(orderRevisions.orderId, orderLines.orderId), isCurrentOrder(db)))
+    .where(eq(dispatchLines.dispatchRevisionId, cur.id))
+    .orderBy(asc(allocations.createdAt), asc(allocations.id));
   const us = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.companyId, ctx.companyId));
   const userName = new Map(us.map((u) => [u.id, u.name]));
   return {
     ...summary,
-    goesTo: allocs.map((a) => ({ orderId: a.orderId, orderDate: orderDate.get(a.orderId) ?? "", itemId: a.itemId, unitCode: a.unit, quantity: toCenti(a.quantity) })),
+    goesTo: allocs.map((a) => ({ orderId: a.orderId, orderDate: a.orderDate, itemId: a.itemId, unitCode: a.unit, quantity: toCenti(a.quantity) })),
     history: revs.map((r) => ({ rev: r.rev, status: r.status, by: userName.get(r.createdBy) ?? "?", at: r.createdAt, reason: r.reason })),
   };
 }

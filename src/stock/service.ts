@@ -13,15 +13,15 @@
  * stock then shows negative until a count corrects it.
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@/db/types";
-import { companies, dispatches, items, parties, stockMovements, users } from "@/db/schema";
+import { companies, dispatchLines, dispatchRevisions, dispatches, items, orderLineVersions, orderRevisions, stockMovements, users } from "@/db/schema";
 import { assertEntryDate, todayIST } from "@/lib/dates";
 import { LedgerError } from "@/lib/errors";
 import { centiToDecimal, toCenti, toPositiveCenti } from "@/lib/qty";
-import { balance } from "@/ledger/domain";
-import { loadState, type LedgerState } from "@/ledger/state";
+import { firmItems, firmParties } from "@/ledger/names";
+import { countingDispatches, inFirms, isCurrentOrder, sentByOrderLine } from "@/ledger/state";
 import { assertItems, audit, canChange, lockFirm, resolveUnits, stockOf, type Channel, type Ctx, type InputMethod } from "@/ledger/service";
 import { unitKey, unitLabel } from "@/lib/units";
 
@@ -76,15 +76,6 @@ export async function poolFirms(db: Db, stockId: string): Promise<{ id: string; 
   return rows.sort((a, b) => (a.id === stockId ? -1 : b.id === stockId ? 1 : a.name.localeCompare(b.name))).map(({ id, name }) => ({ id, name }));
 }
 
-/** Orders and dispatches of every firm that shares the godown: they all take from the same stock. */
-export async function loadPoolState(db: Db, stockId: string): Promise<LedgerState & { firmOf: Map<string, string> }> {
-  const firms = await poolFirms(db, stockId);
-  const states = await Promise.all(firms.map((f) => loadState(db, f.id)));
-  const firmOf = new Map<string, string>();
-  states.forEach((st, i) => st.dispatchLines.forEach((d) => firmOf.set(d.dispatchId, firms[i].id)));
-  return { lines: states.flatMap((st) => st.lines), dispatchLines: states.flatMap((st) => st.dispatchLines), firmOf };
-}
-
 /** The entry a reversal undoes. */
 const reversed = alias(stockMovements, "reversed");
 
@@ -104,14 +95,29 @@ function movedBy(at: Date) {
  * and corrected entries count as they stand now.
  */
 export async function stockLevels(db: Db, stockId: string, itemIds?: string[], asOf?: Date): Promise<Map<string, StockLevel>> {
-  const [moves, state] = await Promise.all([
+  if (itemIds && !itemIds.length) return new Map();
+  const [moves, sent] = await Promise.all([
     db
       .select({ itemId: stockMovements.itemId, unit: stockMovements.unit, total: sql<string>`sum(${stockMovements.quantity})` })
       .from(stockMovements)
       .leftJoin(reversed, eq(reversed.id, stockMovements.reversesId))
-      .where(and(eq(stockMovements.companyId, stockId), itemIds?.length ? inArray(stockMovements.itemId, itemIds) : undefined, asOf && movedBy(asOf)))
+      .where(and(eq(stockMovements.companyId, stockId), itemIds ? inArray(stockMovements.itemId, itemIds) : undefined, asOf && movedBy(asOf)))
       .groupBy(stockMovements.itemId, stockMovements.unit),
-    loadPoolState(db, stockId),
+    // Every firm sharing the godown takes from the same stock.
+    db
+      .select({ itemId: dispatchLines.itemId, unit: dispatchLines.unit, total: sql<string>`sum(${dispatchLines.quantity})` })
+      .from(dispatchRevisions)
+      .innerJoin(dispatchLines, eq(dispatchLines.dispatchRevisionId, dispatchRevisions.id))
+      .innerJoin(dispatches, eq(dispatches.id, dispatchRevisions.dispatchId))
+      .where(
+        and(
+          countingDispatches(db, { poolOf: stockId }),
+          itemIds ? inArray(dispatchLines.itemId, itemIds) : undefined,
+          // Milliseconds, as `asOf` has: a dispatch typed in later but dated an earlier day had still gone.
+          asOf && sql`not (date_trunc('milliseconds', ${dispatches.createdAt}) > ${asOf.toISOString()}::timestamptz and ${dispatchRevisions.dispatchDate} >= ${todayIST(asOf)})`,
+        ),
+      )
+      .groupBy(dispatchLines.itemId, dispatchLines.unit),
   ]);
   const out = new Map<string, StockLevel>();
   const get = (itemId: string, unit: string | null) => {
@@ -121,14 +127,26 @@ export async function stockLevels(db: Db, stockId: string, itemIds?: string[], a
     return l;
   };
   for (const m of moves) get(m.itemId, m.unit).movements += signedCenti(String(m.total));
-  const day = asOf && todayIST(asOf);
-  for (const d of state.dispatchLines) {
-    if (itemIds && !itemIds.includes(d.itemId)) continue;
-    if (asOf && d.dispatchCreatedAt > asOf && d.dispatchDate >= day!) continue;
-    get(d.itemId, d.unit ?? null).dispatched += d.quantity;
-  }
+  for (const d of sent) get(d.itemId, d.unit).dispatched += toCenti(String(d.total));
   for (const l of out.values()) l.inStock = l.movements - l.dispatched;
   return out;
+}
+
+/** Balance still to send on every firm's orders from this godown, per unitKey. A key with nothing left is still a unit in use. */
+async function owedByUnit(db: Db, stockId: string, itemId?: string): Promise<Map<string, number>> {
+  const sent = sentByOrderLine(db, { poolOf: stockId });
+  const rows = await db
+    .select({
+      itemId: orderLineVersions.itemId,
+      unit: orderLineVersions.unit,
+      owed: sql<string>`sum(case when ${orderRevisions.status} = 'cancelled' then 0 else greatest(${orderLineVersions.quantity} - coalesce(${sent.quantity}, 0), 0) end)`,
+    })
+    .from(orderRevisions)
+    .innerJoin(orderLineVersions, eq(orderLineVersions.orderRevisionId, orderRevisions.id))
+    .leftJoin(sent, eq(sent.orderLineId, orderLineVersions.orderLineId))
+    .where(and(inFirms(db, orderRevisions.companyId, { poolOf: stockId }), itemId ? eq(orderLineVersions.itemId, itemId) : undefined, isCurrentOrder(db)))
+    .groupBy(orderLineVersions.itemId, orderLineVersions.unit);
+  return new Map(rows.map((r) => [unitKey(r.itemId, r.unit), toCenti(String(r.owed))]));
 }
 
 /** When a count was made, by the server's clock; null if the phone didn't say. */
@@ -284,16 +302,14 @@ export interface StockRow {
  * Every item with in stock / owed / free, one row per unit in use (an item
  * with nothing yet shows one row in its own unit). Products stay together.
  */
-export async function stockOverview(db: Db, ctx: Ctx): Promise<StockRow[]> {
+export async function stockOverview(db: Db, ctx: Ctx, opts: { itemId?: string } = {}): Promise<StockRow[]> {
   const stockId = stockOf(ctx);
-  const [its, levels, state] = await Promise.all([
-    db.select().from(items).where(and(eq(items.companyId, stockId), eq(items.active, true))),
-    stockLevels(db, stockId),
-    // Every firm sharing the godown owes from the same stock.
-    loadPoolState(db, stockId),
+  const [all, levels, owed] = await Promise.all([
+    firmItems(db, stockId),
+    stockLevels(db, stockId, opts.itemId ? [opts.itemId] : undefined),
+    owedByUnit(db, stockId, opts.itemId),
   ]);
-  const owed = new Map<string, number>();
-  for (const l of state.lines) owed.set(unitKey(l.itemId, l.unit), (owed.get(unitKey(l.itemId, l.unit)) ?? 0) + balance(l));
+  const its = all.filter((i) => i.active && (!opts.itemId || i.id === opts.itemId));
   const rows: StockRow[] = [];
   for (const i of its) {
     const units = new Set<string | null>();
@@ -344,11 +360,26 @@ export async function itemStockHistory(db: Db, ctx: Ctx, itemId: string) {
   const [it] = await db.select().from(items).where(and(eq(items.id, itemId), eq(items.companyId, stockId)));
   if (!it) throw new LedgerError("NOT_FOUND", "Item not found");
   const firms = await poolFirms(db, stockId);
-  const [rows, us, overview, state] = await Promise.all([
+  const [rows, us, unitRows, sent] = await Promise.all([
     db.select().from(stockMovements).where(and(eq(stockMovements.companyId, stockId), eq(stockMovements.itemId, itemId))),
     db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.companyId, firms.map((f) => f.id))),
-    stockOverview(db, ctx),
-    loadPoolState(db, stockId),
+    stockOverview(db, ctx, { itemId }),
+    db
+      .select({
+        firm: dispatchRevisions.companyId,
+        dispatchId: dispatchRevisions.dispatchId,
+        partyId: dispatchRevisions.partyId,
+        dispatchDate: dispatchRevisions.dispatchDate,
+        unit: dispatchLines.unit,
+        quantity: dispatchLines.quantity,
+        createdAt: dispatches.createdAt,
+        createdBy: dispatches.createdBy,
+      })
+      .from(dispatchRevisions)
+      .innerJoin(dispatchLines, eq(dispatchLines.dispatchRevisionId, dispatchRevisions.id))
+      .innerJoin(dispatches, eq(dispatches.id, dispatchRevisions.dispatchId))
+      .where(and(countingDispatches(db, { poolOf: stockId }), eq(dispatchLines.itemId, itemId)))
+      .orderBy(asc(dispatches.createdAt), asc(dispatchLines.id)),
   ]);
   const userName = new Map(us.map((u) => [u.id, u.name]));
   const reversedIds = new Set(rows.map((r) => r.reversesId).filter(Boolean));
@@ -365,31 +396,24 @@ export async function itemStockHistory(db: Db, ctx: Ctx, itemId: string) {
     reversed: reversedIds.has(r.id),
     canReverse: r.kind !== "reversal" && !reversedIds.has(r.id) && canChange(ctx, r.createdBy, r.createdAt),
   }));
-  const dLines = state.dispatchLines.filter((d) => d.itemId === itemId);
-  if (dLines.length) {
-    const heads = await db.select().from(dispatches).where(inArray(dispatches.id, [...new Set(dLines.map((d) => d.dispatchId))]));
-    const head = new Map(heads.map((h) => [h.id, h]));
-    const ps = await db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId));
-    const partyName = new Map(ps.map((p) => [p.id, p.name]));
+  if (sent.length) {
+    const partyName = new Map((await firmParties(db, ctx.companyId)).map((p) => [p.id, p.name]));
     const firmName = new Map(firms.map((f) => [f.id, f.name]));
-    for (const d of dLines) {
-      const h = head.get(d.dispatchId)!;
+    for (const d of sent) {
       // Another firm's dispatch from the shared godown: show the firm, not its client (and no link into that firm).
-      const firm = state.firmOf.get(d.dispatchId) ?? ctx.companyId;
-      const own = firm === ctx.companyId;
+      const own = d.firm === ctx.companyId;
       events.push({
-        at: d.dispatchCreatedAt,
+        at: d.createdAt,
         unit: unitLabel(d.unit, it.unit),
         date: d.dispatchDate,
         kind: "dispatch",
-        change: -d.quantity,
-        by: userName.get(h.createdBy) ?? "?",
+        change: -toCenti(d.quantity),
+        by: userName.get(d.createdBy) ?? "?",
         dispatchId: own ? d.dispatchId : undefined,
-        partyName: own ? partyName.get(d.partyId) : `🏢 ${firmName.get(firm) ?? "?"}`,
+        partyName: own ? partyName.get(d.partyId) : `🏢 ${firmName.get(d.firm) ?? "?"}`,
       });
     }
   }
   events.sort((a, b) => b.date.localeCompare(a.date) || b.at.getTime() - a.at.getTime());
-  const unitRows = overview.filter((o) => o.itemId === itemId);
   return { item: unitRows.find((o) => o.unitCode === null) ?? unitRows[0], unitRows, events };
 }

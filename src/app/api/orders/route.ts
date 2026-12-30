@@ -1,3 +1,6 @@
+import { orderPage, type OrderFilter } from "@/ledger/queries";
+import { ctxFor } from "@/auth/session";
+import { db } from "@/db/client";
 import { saveEntry, type SaveBody } from "@/entries/save";
 import { fail, json, withUser, readJson } from "@/lib/api";
 import { afterLearn, afterStaffAction, afterStockChange } from "@/notify/hooks";
@@ -20,4 +23,27 @@ export async function POST(req: Request) {
     const orderId = "orderId" in r.result ? r.result.orderId : undefined;
     return json({ ok: true, ...r, share: { ...r.share, orderId } });
   });
+}
+
+const FILTERS: OrderFilter[] = ["open", "done", "cancelled", "all"];
+
+/** One page of the Orders list: `filter`, `q` (search), `item`, `offset`, `limit`. */
+export async function GET(req: Request) {
+  const p = new URL(req.url).searchParams;
+  const count = (name: string) => {
+    const n = Number(p.get(name));
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  };
+  return withUser(async (user) =>
+    json({
+      ok: true,
+      page: await orderPage(db, ctxFor(user), {
+        filter: FILTERS.find((f) => f === p.get("filter")),
+        q: p.get("q")?.slice(0, 100),
+        itemId: p.get("item") || undefined,
+        offset: count("offset"),
+        limit: count("limit"),
+      }),
+    }),
+  );
 }

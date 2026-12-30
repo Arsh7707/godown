@@ -2,13 +2,12 @@ import Link from "next/link";
 import { ctxFor, requireUser } from "@/auth/session";
 import { db } from "@/db/client";
 import { stockOverview } from "@/stock/service";
-import { orderList } from "@/ledger/queries";
+import { openOrderSummary } from "@/ledger/queries";
 import { messages } from "@/i18n/messages";
 import { AppHeader } from "@/components/app-header";
 import { InstallPrompt } from "@/components/install-prompt";
 import { OutboxStatus } from "@/components/outbox-status";
 import { OrderRow } from "@/components/order-bits";
-import { orderStatus } from "@/components/ui/status";
 import { RowGroup, SectionTitle, ListRow } from "@/components/ui/card";
 import { ActionBar, Page } from "@/components/ui/screen";
 import { ButtonLink } from "@/components/ui/button";
@@ -21,15 +20,9 @@ export default async function Home() {
   const user = await requireUser();
   const t = messages(user.language);
   const ctx = ctxFor(user);
-  const [overview, orders, firms, unmatched] = await Promise.all([stockOverview(db, ctx), orderList(db, ctx), myFirms(db, user), unmatchedCount(db, user.companyId)]);
+  const [overview, orders, firms, unmatched] = await Promise.all([stockOverview(db, ctx), openOrderSummary(db, ctx), myFirms(db, user), unmatchedCount(db, user.companyId)]);
   const lowItems = overview.filter((r) => r.low || r.inStock < 0);
-  const open = orders.filter((o) => {
-    const s = orderStatus(o);
-    return s !== "fulfilled" && s !== "cancelled";
-  });
-  const overdue = open.filter((o) => o.overdue).length;
-  const parties = new Set(open.map((o) => o.partyId)).size;
-  const oldest = [...open].sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.daysOld - a.daysOld).slice(0, 3);
+  const { open, overdue, parties, oldest } = orders;
   const canEnter = user.role !== "viewer";
 
   return (
@@ -46,10 +39,10 @@ export default async function Home() {
         {/* Today's pending at a glance */}
         <Link href="/pending" className="block rounded-card bg-brand p-5 text-ink-inverse shadow-raised active:bg-brand-strong">
           <p className="text-sm font-semibold opacity-90">{t.ui.home.title}</p>
-          {open.length ? (
+          {open ? (
             <>
               <p className="mt-1 flex items-baseline gap-3">
-                <span className="num text-hero font-bold">{open.length}</span>
+                <span className="num text-hero font-bold">{open}</span>
                 <span className="text-xl font-semibold">{t.ui.home.openOrders}</span>
               </p>
               <div className="mt-4 grid grid-cols-2 gap-3">
