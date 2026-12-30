@@ -1,4 +1,5 @@
 /** Settings shared by the Playwright config, setup and specs. */
+export const ACCESS_CODE = "Playwright-only";
 export const PORT = Number(process.env.E2E_PORT ?? 3100);
 export const BASE = `http://localhost:${PORT}`;
 export const DB_URL = process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432/godown_e2e";

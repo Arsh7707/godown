@@ -4,7 +4,7 @@ import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
 import { formatPhone, normalizePhone } from "@/lib/phone";
 import { DevOtpProvider } from "@/auth/otp-provider";
-import { MAX_SENDS_PER_HOUR, requestCode, revokeSession, userForToken, verifyCode, whyNotRegistered } from "@/auth/login";
+import { MAX_ATTEMPTS, MAX_SENDS_PER_HOUR, requestCode, revokeSession, userForToken, verifyCode, whyNotRegistered } from "@/auth/login";
 import { freshDb, makeCompany } from "./helpers";
 
 describe("phone numbers", () => {
@@ -54,8 +54,8 @@ describe("OTP login", () => {
     await expect(requestCode(db, dev, { phone: "123" })).rejects.toMatchObject({ code: "INVALID_PHONE" });
     await expect(requestCode(db, dev, { phone: OWNER, accessCode: "nope" }, { requiredAccessCode: "family" })).rejects.toMatchObject({ code: "ACCESS_CODE" });
     await expect(requestCode(db, dev, { phone: OWNER, accessCode: "family" }, { requiredAccessCode: "family" })).resolves.toBeTruthy();
-    // As an iPhone types it ("Family "), or as saved with a line break at the end.
-    await expect(requestCode(db, dev, { phone: OWNER, accessCode: "Family " }, { requiredAccessCode: "family\n" })).resolves.toBeTruthy();
+    await expect(requestCode(db, dev, { phone: OWNER, accessCode: "Family" }, { requiredAccessCode: "family" })).rejects.toMatchObject({ code: "ACCESS_CODE" });
+    await expect(requestCode(db, dev, { phone: OWNER, accessCode: "family " }, { requiredAccessCode: "family\n" })).resolves.toBeTruthy();
     await expect(requestCode(db, dev, { phone: OWNER, accessCode: "" }, { requiredAccessCode: "family" })).rejects.toMatchObject({ code: "ACCESS_CODE" });
     await expect(requestCode(db, dev, { phone: OWNER, accessCode: "famil" }, { requiredAccessCode: "family" })).rejects.toMatchObject({ code: "ACCESS_CODE" });
   });
@@ -77,6 +77,27 @@ describe("OTP login", () => {
     const second = await requestCode(db, dev, { phone: OWNER });
     await verifyCode(db, { phone: OWNER, code: second.showCode! });
     await expect(verifyCode(db, { phone: OWNER, code: second.showCode! })).rejects.toMatchObject({ code: "CODE_EXPIRED" });
+  });
+
+  it("reserves at most five tries across concurrent guesses", async () => {
+    const { showCode } = await requestCode(db, dev, { phone: OWNER });
+    const results = await Promise.all(Array.from({ length: MAX_ATTEMPTS * 2 }, () =>
+      verifyCode(db, { phone: OWNER, code: "wrong" }).catch((e) => e.code)));
+    expect(results.filter((code) => code === "CODE_WRONG")).toHaveLength(MAX_ATTEMPTS - 1);
+    expect(results.filter((code) => code === "TOO_MANY_ATTEMPTS")).toHaveLength(MAX_ATTEMPTS + 1);
+    expect(await db.select().from(s.otpChallenges)).toMatchObject([{ attempts: MAX_ATTEMPTS }]);
+    await expect(verifyCode(db, { phone: OWNER, code: showCode! })).rejects.toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+  });
+
+  it("opens exactly one session for simultaneous correct submissions", async () => {
+    const { showCode } = await requestCode(db, dev, { phone: OWNER });
+    const results = await Promise.all(Array.from({ length: MAX_ATTEMPTS }, () =>
+      verifyCode(db, { phone: OWNER, code: showCode! }).catch((e) => {
+        expect(["CODE_EXPIRED", "TOO_MANY_ATTEMPTS"]).toContain(e.code);
+        return null;
+      })));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await db.select().from(s.sessions)).toHaveLength(1);
   });
 
   it("expires codes after 10 minutes", async () => {

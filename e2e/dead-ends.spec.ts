@@ -7,7 +7,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import postgres from "postgres";
-import { assertLocalDb, DB_URL } from "./env";
+import { ACCESS_CODE, assertLocalDb, DB_URL } from "./env";
 import { expectHealthy, stateFile } from "./fixtures";
 
 const db = () => {
@@ -103,7 +103,7 @@ test.describe("nothing to show", () => {
     }
     const context = await browser.newContext({ baseURL });
     const page = await context.newPage();
-    const { devCode } = await (await page.request.post("/api/auth/request", { data: { phone } })).json();
+    const { devCode } = await (await page.request.post("/api/auth/request", { data: { phone, accessCode: ACCESS_CODE } })).json();
     expect((await (await page.request.post("/api/auth/verify", { data: { phone, code: devCode } })).json()).ok).toBe(true);
     for (const [path, name, href] of [
       ["/pending", "New Order", "/order/new"],
