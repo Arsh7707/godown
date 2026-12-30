@@ -3,15 +3,32 @@
  * Local folder in development; Supabase Storage when SUPABASE_URL is set.
  */
 import "server-only";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export interface StorageProvider {
   put(key: string, data: Buffer, contentType: string): Promise<void>;
   get(key: string): Promise<Buffer>;
+  /** Idempotent so interrupted retention runs can retry. */
+  del(key: string): Promise<void>;
 }
 
-class LocalStorage implements StorageProvider {
+export class MemoryStorage implements StorageProvider {
+  private files = new Map<string, Buffer>();
+  async put(key: string, data: Buffer) {
+    this.files.set(key, Buffer.from(data));
+  }
+  async get(key: string) {
+    const data = this.files.get(key);
+    if (!data) throw new Error("Object not found");
+    return Buffer.from(data);
+  }
+  async del(key: string) {
+    this.files.delete(key);
+  }
+}
+
+export class LocalStorage implements StorageProvider {
   constructor(private dir = path.resolve(".storage")) {}
   private file(key: string) {
     const f = path.resolve(this.dir, key);
@@ -22,13 +39,16 @@ class LocalStorage implements StorageProvider {
     await mkdir(path.dirname(this.file(key)), { recursive: true });
     await writeFile(this.file(key), data);
   }
+  del(key: string) {
+    return rm(this.file(key), { force: true });
+  }
   get(key: string) {
     return readFile(this.file(key));
   }
 }
 
 /** Private bucket accessed with the service-role key from the server only. */
-class SupabaseStorage implements StorageProvider {
+export class SupabaseStorage implements StorageProvider {
   constructor(
     private url: string,
     private key: string,
@@ -48,6 +68,14 @@ class SupabaseStorage implements StorageProvider {
       body: new Uint8Array(data),
     });
     if (!res.ok) throw new Error(`Storage upload failed: ${res.status} ${await res.text()}`);
+  }
+  async del(key: string) {
+    const res = await fetch(`${this.url}/storage/v1/object/${this.bucket}`, {
+      method: "DELETE",
+      headers: { ...this.auth(), "content-type": "application/json" },
+      body: JSON.stringify({ prefixes: [key] }),
+    });
+    if (!res.ok) throw new Error(`Storage deletion failed: ${res.status}`);
   }
   async get(key: string) {
     const res = await fetch(this.endpoint(key), { headers: this.auth() });

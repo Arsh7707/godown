@@ -135,7 +135,7 @@ export async function processEvent(deps: AgentDeps, id: string): Promise<"skippe
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const giveUp = e instanceof GiveUp || (e instanceof MetaError && !e.retryable) || ev.attempts >= MAX_ATTEMPTS;
-    console.warn(`[whatsapp] event ${ev.id} (${ev.type}) failed, try ${ev.attempts}${giveUp ? ", giving up" : ""}: ${msg.slice(0, 300)}`);
+    console.warn(`[whatsapp] event ${ev.id} (${ev.type}) failed, try ${ev.attempts}${giveUp ? ", giving up" : ""}`);
     if (giveUp) {
       const groupId = await toManualEntry(deps, ev, msg).catch(() => null);
       await deps.db

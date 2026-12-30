@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { currentFirm, getJson, NetworkError } from "./api";
+import { currentFirm, getJson, NetworkError, isSignedOut } from "./api";
 
 export interface CatalogParty {
   id: string;
@@ -39,7 +39,7 @@ export function useCatalog() {
   useEffect(() => {
     getJson<Catalog>("/api/catalog")
       .then((r) => {
-        if (!r.ok) return;
+        if (isSignedOut() || !r.ok) return;
         const next = { parties: r.parties, items: r.items };
         setCatalog(next);
         try {

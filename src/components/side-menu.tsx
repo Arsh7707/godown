@@ -3,7 +3,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { logout } from "@/client/logout";
+import { usePathname } from "next/navigation";
 import { messages, type Lang } from "@/i18n/messages";
 import { ReminderSettings } from "./reminder-settings";
 import { switchFirm } from "@/client/firm";
@@ -46,7 +47,6 @@ export function SideMenu({
     () => false,
   );
   const pathname = usePathname();
-  const router = useRouter();
 
   // Close on Escape; keep the page behind from scrolling while open.
   useEffect(() => {
@@ -240,11 +240,7 @@ export function SideMenu({
 
               <button
                 type="button"
-                onClick={async () => {
-                  await fetch("/api/auth/logout", { method: "POST" });
-                  router.replace("/login");
-                  router.refresh();
-                }}
+                onClick={logout}
                 className="flex min-h-14 items-center gap-3 border-t border-line px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-left text-lg text-ink-muted"
               >
                 <Icon name="logout" size={22} /> {t.logout}

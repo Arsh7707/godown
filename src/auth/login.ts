@@ -11,6 +11,7 @@ import { OtpSendError, type OtpProvider } from "./otp-provider";
 export const OTP_TTL_MS = 10 * 60_000;
 export const MAX_SENDS_PER_HOUR = 5;
 export const MAX_ATTEMPTS = 5;
+export const SESSION_IDLE_MS = 30 * 24 * 3600_000;
 export const SESSION_TTL_MS = 90 * 24 * 3600_000; // phones stay logged in
 
 export type LoginError =
@@ -195,6 +196,7 @@ export async function userForToken(db: Db, token: string, now = new Date()): Pro
     .innerJoin(companies, eq(companies.id, users.companyId))
     .where(eq(sessions.tokenHash, hmac(token)));
   if (!row || row.revokedAt || row.expiresAt <= now || !row.active) return null;
+  if (now.getTime() - row.lastSeenAt.getTime() >= SESSION_IDLE_MS) return null;
   // Touch at most hourly to keep writes low.
   if (now.getTime() - row.lastSeenAt.getTime() > 3600_000) {
     await db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, row.sessionId));

@@ -38,13 +38,14 @@ describe("names sent to Sarvam", () => {
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       const k = (init.body as FormData).get("keyterms") as string | null;
       sent.push(k);
-      if (k) return new Response(JSON.stringify({ error: { message: "Keyterms must not contain duplicates." } }), { status: 400 });
+      if (k) return new Response(JSON.stringify({ error: { message: "Keyterms must not contain duplicates: Sharma" } }), { status: 400 });
       return new Response(JSON.stringify({ transcript: "दो डब्बे", language_code: "hi-IN" }), { status: 200 });
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const r = await new SarvamTranscriber("KEY", "saaras:v4", "unknown").transcribe({ data: Buffer.from("x"), mimeType: "audio/mp4" }, { keyterms: ["Sharma"], signal: AbortSignal.timeout(1000) });
     expect(r.text).toBe("दो डब्बे");
     expect(sent).toEqual(['["Sharma"]', null]);
+    expect(warn.mock.calls).toEqual([["[voice] Sarvam refused the name list (400), reading without it"]]);
     warn.mockRestore();
   });
 

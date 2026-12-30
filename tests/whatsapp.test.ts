@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
@@ -590,9 +590,10 @@ describe("never losing a message", () => {
   });
 
   it("a failing read is tried again with backoff, then lands in the Inbox to type in, with the photo", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     classifier = {
       classify: async () => {
-        throw new Error("AI busy");
+        throw new Error("AI busy: Sharma order");
       },
     };
     await post({ group: GROUP, from: STAFF, image: "slip-order.jpg" });
@@ -604,6 +605,9 @@ describe("never losing a message", () => {
       await processDue(deps);
     }
     [ev] = await events();
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("Sharma order");
+    warn.mockRestore();
     expect(ev).toMatchObject({ state: "needs_manual", attempts: MAX_ATTEMPTS });
     const [d] = await drafts();
     expect(d).toMatchObject({ flag: "needs_manual", state: "pending", inputMethod: "photo" });
