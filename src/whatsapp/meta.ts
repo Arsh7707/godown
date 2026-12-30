@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { PeriskopeApi } from "./periskope";
 
 export interface MetaApi {
   readonly mode: "live" | "simulator";
@@ -168,8 +169,19 @@ export const DIRECT_PREFIX = "direct:";
 export const directChatId = (phone: string) => `${DIRECT_PREFIX}${phone}`;
 export const directPhone = (waGroupId: string | null | undefined) => (waGroupId?.startsWith(DIRECT_PREFIX) ? waGroupId.slice(DIRECT_PREFIX.length) : null);
 
+/** Which service carries the agent's messages when live: Meta's Cloud API (default) or Periskope. */
+export function whatsappProvider(env: Record<string, string | undefined> = process.env): "meta" | "periskope" {
+  return env.WHATSAPP_PROVIDER?.trim().toLowerCase() === "periskope" ? "periskope" : "meta";
+}
+
 export function metaApi(env: Record<string, string | undefined> = process.env): MetaApi {
   if (whatsappMode(env) === "simulator") return new SimulatorMeta();
+  if (whatsappProvider(env) === "periskope") {
+    const apiKey = env.PERISKOPE_API_KEY?.trim();
+    const phone = env.PERISKOPE_PHONE?.trim();
+    if (!apiKey || !phone) throw new Error("WHATSAPP_PROVIDER=periskope needs PERISKOPE_API_KEY and PERISKOPE_PHONE");
+    return new PeriskopeApi({ apiKey, phone });
+  }
   // The agent's own number, if set (e.g. Meta's test number), so login codes keep their own.
   const token = (env.WHATSAPP_AGENT_ACCESS_TOKEN || env.WHATSAPP_ACCESS_TOKEN)?.trim();
   const phoneNumberId = (env.WHATSAPP_AGENT_PHONE_NUMBER_ID || env.WHATSAPP_PHONE_NUMBER_ID)?.trim();
@@ -186,4 +198,11 @@ export function appSecret(env: Record<string, string | undefined> = process.env)
   const s = env.WHATSAPP_APP_SECRET?.trim();
   if (s) return s;
   return whatsappMode(env) === "simulator" ? "godown-whatsapp-simulator" : null;
+}
+
+/** Periskope's webhook signing key. Simulator: a fixed test key unless set, like appSecret. */
+export function periskopeSecret(env: Record<string, string | undefined> = process.env): string | null {
+  const s = env.PERISKOPE_SIGNING_KEY?.trim();
+  if (s) return s;
+  return whatsappMode(env) === "simulator" ? "godown-periskope-simulator" : null;
 }
