@@ -41,6 +41,15 @@ describe("change mark", () => {
     expect(await changeMark(db, co.owner)).not.toBe(before);
   });
 
+  it("moves for a save that finished late, stamped before the newest one", async () => {
+    const row = { companyId: co.company.id, userId: co.owner.userId, action: "party.update", entityType: "party", entityId: co.sharma.id, details: {} };
+    const at = Date.now() + 60_000;
+    await db.insert(s.auditLog).values({ ...row, createdAt: new Date(at) });
+    const before = await changeMark(db, co.owner);
+    await db.insert(s.auditLog).values({ ...row, createdAt: new Date(at - 5_000) });
+    expect(await changeMark(db, co.owner)).not.toBe(before);
+  });
+
   it("follows firms sharing the godown, and ignores unrelated firms", async () => {
     const [fab] = await db.insert(s.companies).values({ name: "Fabrics", stockCompanyId: co.company.id }).returning();
     const [u] = await db.insert(s.users).values({ companyId: fab.id, phone: "+919800000009", name: "Fab owner", role: "owner" }).returning();

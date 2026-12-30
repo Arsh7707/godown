@@ -38,8 +38,32 @@ test("something saved by someone else shows on an open screen", async ({ page, p
   expect(res.ok(), await res.text()).toBe(true);
   await staff.dispose();
 
-  // The screen checks every 15 s and whenever the app comes back into view.
+  // The screen checks every 45 s and whenever the app comes back into view.
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect.poll(async () => Number((await row.innerText()).trim().replace("−", "-")), { timeout: 20_000 }).toBe(before + 5);
+  await expectHealthy(page);
+});
+
+test("someone else's save does not move a screen that is being read: it offers a reload", async ({ page, playwright, seed }) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  await page.goto("/stock", { waitUntil: "networkidle" });
+  const row = page.locator(`[data-stock-item="Probe Cloth"] [data-stock="in"]`);
+  const shown = async () => Number((await row.innerText()).trim().replace("−", "-"));
+  const before = await shown();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(80);
+
+  const staff = await playwright.request.newContext({ baseURL: test.info().project.use.baseURL, storageState: stateFile("staff") });
+  const res = await staff.post("/api/stock", { data: { entryCaptureId: `e2e-${Date.now()}`, inputMethod: "form", kind: "receipt", date: today(), lines: [{ itemId: seed.probe, quantity: "5" }] } });
+  expect(res.ok(), await res.text()).toBe(true);
+  await staff.dispose();
+
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const offer = page.getByRole("button", { name: /tap to refresh/ });
+  await expect(offer).toBeVisible();
+  expect(await shown(), "the screen changed by itself").toBe(before);
+  await offer.click();
+  await expect.poll(shown).toBe(before + 5);
+  await expect(offer).toBeHidden();
   await expectHealthy(page);
 });

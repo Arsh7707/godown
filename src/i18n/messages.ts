@@ -212,6 +212,7 @@ const en = {
   // redesign: shared screen words
   ui: {
     nav: "Main",
+    newChanges: "New changes — tap to refresh",
     tabs: { home: "Home", orders: "Orders", pending: "Pending", dispatched: "Dispatched", stock: "Stock" },
     status: { pending: "Not sent", partial: "Part sent", fulfilled: "Fulfilled", overdue: "Overdue", cancelled: "Cancelled" },
     left: "left to send",
@@ -1189,6 +1190,7 @@ const hi: Messages = {
   },
   ui: {
     nav: "मुख्य",
+    newChanges: "नए बदलाव — ताज़ा करने के लिए दबाएँ",
     tabs: { home: "होम", orders: "ऑर्डर", pending: "बाकी माल", dispatched: "भेजा गया", stock: "स्टॉक" },
     status: { pending: "नहीं भेजा", partial: "कुछ भेजा", fulfilled: "पूरा भेजा", overdue: "देर हो गई", cancelled: "रद्द" },
     left: "भेजना बाकी",
