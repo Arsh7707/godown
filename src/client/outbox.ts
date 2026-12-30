@@ -137,7 +137,9 @@ export async function sync(): Promise<void> {
       try {
         if (item.type === "save") {
           const url = item.kind === "order" ? "/api/orders" : item.kind === "dispatch" ? "/api/dispatches" : "/api/stock";
-          const r = await postJson<{ share: { text: string; url: string } }>(url, item.body, { firm });
+          // Counts queued before they carried their own time were made when queued.
+          const body = item.kind === "count" ? { countedAt: new Date(item.createdAt).toISOString(), ...item.body } : item.body;
+          const r = await postJson<{ share: { text: string; url: string } }>(url, body, { firm });
           if (!r.ok && r.code === "FIRM_CHANGED") continue;
           await tx("readwrite", (s) => s.put(r.ok ? { ...item, state: "done", share: r.share } : { ...item, state: "failed", error: r.code }));
         } else {

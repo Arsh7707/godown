@@ -28,6 +28,8 @@ interface Capture {
   captureId: string;
   inputMethod: "photo" | "voice" | "text";
   attachmentId: string | null;
+  /** Set when it waited on the phone: when it was taken. */
+  countedAt?: string;
 }
 type BatchReady = { attachmentId: string } | { error: "network" | "other" };
 interface BatchPhoto {
@@ -120,7 +122,7 @@ export function EntryScreen({
         setStep({
           s: "form",
           initial: emptyForm(startDate),
-          source: { entryCaptureId: `${capture.captureId}-0`, captureId: capture.captureId, inputMethod: capture.inputMethod, sourceAttachmentId: capture.attachmentId, sourceText: (body.text as string) ?? null },
+          source: { entryCaptureId: `${capture.captureId}-0`, captureId: capture.captureId, inputMethod: capture.inputMethod, sourceAttachmentId: capture.attachmentId, sourceText: (body.text as string) ?? null, countedAt: capture.countedAt },
           issues: [],
           back: null,
           entryIndex: null,
@@ -133,7 +135,7 @@ export function EntryScreen({
         setStep({
           s: "form",
           initial: { ...emptyForm(startDate), notes: "" },
-          source: { entryCaptureId: `${capture.captureId}-0`, captureId: capture.captureId, inputMethod: capture.inputMethod, sourceAttachmentId: capture.attachmentId, sourceText: result.draft.sourceText },
+          source: { entryCaptureId: `${capture.captureId}-0`, captureId: capture.captureId, inputMethod: capture.inputMethod, sourceAttachmentId: capture.attachmentId, sourceText: result.draft.sourceText, countedAt: capture.countedAt },
           issues: [],
           back: null,
           entryIndex: null,
@@ -160,6 +162,8 @@ export function EntryScreen({
       text: body.text as string | undefined,
       audioSeconds: body.audioSeconds as number | undefined,
       defaultDate: day,
+      // Queued again from the Inbox: keep the time it was first taken.
+      createdAt: capture.countedAt ? Date.parse(capture.countedAt) : undefined,
       state: "queued",
     });
     setStep({ s: "queuedCapture" });
@@ -172,7 +176,8 @@ export function EntryScreen({
       const item = await outboxGet((resume ?? fix)!);
       if (!item) return;
       if (item.type === "capture") {
-        await read({ captureId: item.captureId, inputMethod: item.inputMethod, attachmentId: item.attachmentId ?? null }, { text: item.text, defaultDate: item.defaultDate });
+        const capture: Capture = { captureId: item.captureId, inputMethod: item.inputMethod, attachmentId: item.attachmentId ?? null, countedAt: new Date(item.createdAt).toISOString() };
+        await read(capture, { text: item.text, defaultDate: item.defaultDate });
       } else {
         const b = item.body as ReturnType<typeof payload>;
         setStep({
@@ -188,7 +193,7 @@ export function EntryScreen({
             notes: b.notes ?? "",
             lines: b.lines.map((l, i) => ({ key: `fix${i}`, itemId: l.itemId, mention: null, candidates: [], quantity: l.quantity, unitSaid: null })),
           },
-          source: { entryCaptureId: b.entryCaptureId, captureId: b.captureId, inputMethod: b.inputMethod, sourceAttachmentId: b.sourceAttachmentId, sourceText: b.sourceText },
+          source: { entryCaptureId: b.entryCaptureId, captureId: b.captureId, inputMethod: b.inputMethod, sourceAttachmentId: b.sourceAttachmentId, sourceText: b.sourceText, countedAt: b.countedAt ?? new Date(item.createdAt).toISOString() },
           issues: [],
           back: null,
           entryIndex: null,
@@ -371,6 +376,7 @@ export function EntryScreen({
       sourceAttachmentId: capture.attachmentId,
       sourceText: result.sourceText,
       summaryFull: result.summaryFull,
+      countedAt: capture.countedAt,
     };
   }
 

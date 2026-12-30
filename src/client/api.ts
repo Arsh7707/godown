@@ -30,8 +30,10 @@ export const SAVED_EVENT = "godown:saved";
 /** `firm`: send for this firm instead of the screen's (the outbox sends each entry for the firm it was made in). */
 export async function postJson<T>(url: string, body: unknown, opts: { firm?: string | null } = {}): Promise<ApiResult<T>> {
   let res: Response;
+  // A time taken from the phone's clock goes with the clock's reading now, so the server can allow for a wrong clock.
+  const sent = body && typeof body === "object" && "countedAt" in body ? { ...body, sentAt: new Date().toISOString() } : body;
   try {
-    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...firmHeaders(opts.firm) }, body: JSON.stringify(body) });
+    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...firmHeaders(opts.firm) }, body: JSON.stringify(sent) });
   } catch {
     throw new NetworkError("offline");
   }

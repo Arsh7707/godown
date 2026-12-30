@@ -4,9 +4,11 @@
  * sending more than is in stock, a stock count, offline saving, and the
  * owner's reports. Runs in order on one database, so each step builds on the last.
  */
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { test, expect, expectHealthy, stateFile } from "./fixtures";
-import { PHONES } from "./env";
+import { PHONES, SEED_FILE } from "./env";
+import { todayIST } from "../src/lib/dates";
 
 test.describe.configure({ mode: "serial" });
 
@@ -126,6 +128,19 @@ test.describe("staff at work", () => {
     await expect(page.getByText(/Saved|phone|offline|internet/i).first()).toBeVisible();
     await context.setOffline(false);
     await expect.poll(async () => (await stockRow(page, "Rayon Plain")).owed, POLL).toBe(5);
+  });
+
+  test("a count saved with no signal does not undo goods that came in before it was sent", async ({ page, context }) => {
+    const { probe } = JSON.parse(readFileSync(SEED_FILE, "utf8")) as { probe: string };
+    await fillEntry(page, "/stock/in?mode=count", null, [["Probe Cloth", "30"]]);
+    await context.setOffline(true);
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText(/Saved|phone|offline|internet/i).first()).toBeVisible();
+    // Someone else, with signal, receives 3 more after the count.
+    const res = await page.request.post("/api/stock", { data: { entryCaptureId: `count-${Date.now()}`, inputMethod: "form", kind: "receipt", date: todayIST(), lines: [{ itemId: probe, quantity: "3" }] } });
+    expect((await res.json()).ok).toBe(true);
+    await context.setOffline(false);
+    await expect.poll(async () => (await stockRow(page, "Probe Cloth")).inStock, POLL).toBe(33);
   });
 });
 

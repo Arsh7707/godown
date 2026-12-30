@@ -509,6 +509,8 @@ export const stockMovements = pgTable(
     unit: text("unit"),
     /** For counts: the number counted. */
     counted: numeric("counted", { precision: 12, scale: 2 }),
+    /** For counts: when the stock was counted, if the phone said. It may reach the server much later. */
+    countedAt: timestamp("counted_at", { withTimezone: true }),
     entryDate: date("entry_date").notNull(),
     reason: text("reason"),
     reversesId: uuid("reverses_id"),

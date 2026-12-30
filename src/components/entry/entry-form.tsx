@@ -167,7 +167,9 @@ export function EntryForm({
     setBusy(true);
     setError(null);
     const url = mode.type === "correctOrder" ? `/api/orders/${mode.orderId}/correct` : mode.type === "correctDispatch" ? `/api/dispatches/${mode.dispatchId}/correct` : saveUrl(kind);
-    const sendBody = correcting ? { ...body, baseRev, reason: reason.trim() || null } : body;
+    // Built again at the tap: a count is stamped with when it was submitted, not when the screen was last drawn.
+    const submitted = payload(kind, f, source, applyUnmatched);
+    const sendBody = correcting ? { ...submitted, baseRev, reason: reason.trim() || null } : submitted;
     try {
       const r = await postJson<{ share: Share }>(url, sendBody);
       if (r.ok) onSaved(r.share);
@@ -178,7 +180,7 @@ export function EntryForm({
       if (correcting) return setError(t.err.NETWORK);
       // No internet: keep it on the phone; it is sent automatically later.
       const label = `${isStock(kind) ? (kind === "receipt" ? t.s.goodsIn : t.s.count) : (party?.name ?? "?")}: ${body.lines.map((l) => `${itemById.get(l.itemId)?.name ?? "?"} ${l.quantity}`).join(", ")}`;
-      await queue({ id: body.entryCaptureId, type: "save", kind, body, label, state: "queued" });
+      await queue({ id: submitted.entryCaptureId, type: "save", kind, body: submitted, label, state: "queued" });
       onSaved({ queued: true, label });
     } finally {
       setBusy(false);

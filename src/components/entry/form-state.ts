@@ -47,6 +47,8 @@ export interface EntrySource {
   sourceText: string | null;
   /** Plain-English summary from reading, shown in place of the raw transcript. */
   summaryFull?: string | null;
+  /** When the photo / voice note / message was taken, if it waited on the phone; a count is as of then. */
+  countedAt?: string;
 }
 
 let k = 0;
@@ -89,6 +91,8 @@ export function formFromDraft(d: Draft): FormState {
 export function payload(kind: FormKind, f: FormState, src: EntrySource, applyUnmatched: boolean) {
   return {
     ...(isStock(kind) ? { kind } : {}),
+    // Stamped now, at submit: the phone may only get to send it hours later.
+    ...(kind === "count" ? { countedAt: src.countedAt ?? new Date().toISOString() } : {}),
     entryCaptureId: src.entryCaptureId,
     captureId: src.captureId,
     inputMethod: src.inputMethod,

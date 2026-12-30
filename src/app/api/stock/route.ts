@@ -21,6 +21,9 @@ interface Body {
   sourceText?: string | null;
   lines?: { itemId: string; quantity: string; unit?: string | null }[];
   learn?: unknown;
+  /** count: when it was counted, and the phone's clock at sending (both ISO). */
+  countedAt?: string | null;
+  sentAt?: string | null;
 }
 
 /** Goods in, a stock count, or an adjustment. */
@@ -38,6 +41,8 @@ export async function POST(req: Request) {
       inputMethod: b.inputMethod ?? "form",
       sourceAttachmentId: b.sourceAttachmentId ?? null,
       sourceText: b.sourceText ?? null,
+      countedAt: b.countedAt ?? null,
+      sentAt: b.sentAt ?? null,
     });
     if (b.captureId) {
       await db
