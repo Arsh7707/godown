@@ -80,6 +80,20 @@ test("a new party is approved from the chat alone: ok to the agent's read-back c
   await expect(page.getByText(name).first()).toBeVisible();
 });
 
+test("@Godown: a tagged question gets one answer; the same words untagged get none", async ({ page, seed }) => {
+  const ask = async (text: string) => {
+    const r = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text } } });
+    return ((await r.json()) as { ids: string[] }).ids[0];
+  };
+  const quiet = await ask("Gupta Traders ka kya haal hai?");
+  const tagged = await ask("@Godown Gupta Traders ka kya haal hai?");
+  const chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
+  expect(chat.filter((m) => m.agent && m.replyTo === quiet)).toHaveLength(0);
+  const answers = chat.filter((m) => m.agent && m.replyTo === tagged);
+  expect(answers).toHaveLength(1);
+  expect(chat.find((m) => m.id === tagged)?.outcome).toBe("assistant");
+});
+
 test("the webhook: Meta's handshake, and anything unsigned is refused and not stored", async ({ request }) => {
   const ok = await request.get(`${BASE}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=e2e-verify-token&hub.challenge=12345`);
   expect(ok.status()).toBe(200);

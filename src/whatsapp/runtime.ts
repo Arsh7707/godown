@@ -12,7 +12,8 @@ import { overDailyLimit, recordClaudeUsage, recordSpeechUsage } from "@/entries/
 import type { SessionUser } from "@/auth/login";
 import { normalizePhone } from "@/lib/phone";
 import { ClaudeClassifier } from "./classify";
-import { FakeClassifier, FakeExtractor, FakeTranscriber, fakeAiWanted } from "./fake-ai";
+import { ClaudeAssistant } from "./assistant";
+import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber, fakeAiWanted } from "./fake-ai";
 import { appSecret, directTestOn, metaApi } from "./meta";
 import { verifySignature } from "./signature";
 import { ingestWebhook } from "./ingest";
@@ -32,7 +33,7 @@ export function agentDeps(): AgentDeps {
     overAiLimit: fake ? undefined : overDailyLimit,
     directTest: directTestOn(),
     readers: ({ companyId, userId, captureId }) => {
-      if (fake) return { reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 20_000 }, classifier: new FakeClassifier() };
+      if (fake) return { reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 20_000 }, classifier: new FakeClassifier(), assistant: new FakeAssistant() };
       const onUsage = (u: Parameters<typeof recordClaudeUsage>[3], model: string) => void recordClaudeUsage(companyId, userId, captureId, u, model).catch(() => {});
       const reading = defaultDeps({ onUsage });
       const transcriber = reading.transcriber;
@@ -49,6 +50,8 @@ export function agentDeps(): AgentDeps {
           },
         },
         classifier: new ClaudeClassifier(claudeModels({ onUsage })),
+        // Answers are worth the better model: it reads the books and the chat together.
+        assistant: new ClaudeAssistant(claudeModels({ onUsage }).complex),
       };
     },
   };

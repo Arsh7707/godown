@@ -8,7 +8,8 @@ import { parseWebhook, readMessage } from "@/whatsapp/webhook";
 import { ingestWebhook } from "@/whatsapp/ingest";
 import { obviousChatter, parseDecision } from "@/whatsapp/decide";
 import { ClaudeClassifier, type Classifier } from "@/whatsapp/classify";
-import { FakeClassifier, FakeExtractor, FakeTranscriber } from "@/whatsapp/fake-ai";
+import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@/whatsapp/fake-ai";
+import { chatHistory, firmBooks, mentionsAgent, withoutMention, type Assistant, type AssistantInput } from "@/whatsapp/assistant";
 import { SimulatorMeta, appSecret, metaApi } from "@/whatsapp/meta";
 import { BACKOFF_MS, MAX_ATTEMPTS, processDue, retryEvent, type AgentDeps } from "@/whatsapp/process";
 import { confidenceOf, draftEntryCaptureId, draftIdOf, wasEdited, bodyFromDraft, afterDraftSaved, memberAsUser, inboxDrafts } from "@/whatsapp/drafts";
@@ -52,6 +53,7 @@ let co: Awaited<ReturnType<typeof makeCompany>>;
 let meta: RecordingMeta;
 let clock: Date;
 let classifier: Classifier;
+let assistant: Assistant;
 let deps: AgentDeps;
 const files = new Map<string, Buffer>();
 const GROUP = "120363000000000001@g.us";
@@ -81,11 +83,12 @@ beforeEach(async () => {
   meta = new RecordingMeta();
   clock = new Date();
   classifier = new FakeClassifier();
+  assistant = new FakeAssistant();
   deps = {
     db,
     meta,
     files: { put: async (k, d) => void files.set(k, d) },
-    readers: () => ({ reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 5000 }, classifier }),
+    readers: () => ({ reading: { extractor: new FakeExtractor(), transcriber: new FakeTranscriber(), timeoutMs: 5000 }, classifier, assistant }),
     now: () => clock,
   };
 });
@@ -691,6 +694,100 @@ describe("one-to-one test mode (Meta's test number)", () => {
     expect(await events()).toMatchObject([{ state: "unrouted", outcome: "not_a_group" }]);
     expect(await db.select().from(s.whatsappGroups)).toHaveLength(0);
     expect(meta.direct).toHaveLength(0);
+  });
+});
+
+describe("@Godown: talking to the agent", () => {
+  beforeEach(async () => {
+    await group(co.company.id);
+  });
+  const approved = async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: order.id });
+    meta.sent.length = 0;
+  };
+
+  it("knows a tag: @Godown, its number written any way, never an email", () => {
+    expect(mentionsAgent("@Godown kitna bacha hai?")).toBe(true);
+    expect(mentionsAgent("bhai @godown ai bata")).toBe(true);
+    expect(mentionsAgent("@गोदाम बताओ")).toBe(true);
+    expect(mentionsAgent("@+1 431-446-2716 kya haal", "+14314462716")).toBe(true);
+    expect(mentionsAgent("@14314462716", "+14314462716")).toBe(true);
+    expect(mentionsAgent("mail me at sales@godown.in")).toBe(false);
+    expect(mentionsAgent("Godown wale ko bolo")).toBe(false);
+    expect(withoutMention("@Godown, Gupta ka kya haal hai?")).toBe("Gupta ka kya haal hai?");
+    expect(withoutMention("@+1 431-446-2716 hi", "+14314462716")).toBe("hi");
+  });
+
+  it("tagged: answers once, from the firm's books, quoting the question", async () => {
+    await approved();
+    const q = await post({ group: GROUP, from: STAFF, text: "@Godown Gupta Traders ka kya haal hai?" });
+    expect(meta.sent).toEqual([{ group: GROUP, text: "Gupta Traders: D-4012 5 pcs", replyTo: q.id, id: expect.any(String) }]);
+    expect((await events()).find((e) => e.waMessageId === q.id)?.outcome).toBe("assistant");
+  });
+
+  it("not tagged: the same talk gets no answer (quiet in groups)", async () => {
+    await approved();
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ka kya haal hai?" });
+    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai" });
+    expect(meta.sent).toHaveLength(0);
+  });
+
+  it("a reply to something the agent said is talking to it", async () => {
+    await approved();
+    const q = await post({ group: GROUP, from: STAFF, text: "@Godown Gupta Traders ka kya haal hai?" });
+    const answer = meta.sent[0];
+    const follow = await post({ group: GROUP, from: OWNER, text: "isse pehle kisne kya bola?", replyTo: answer.id });
+    expect(meta.sent).toHaveLength(2);
+    expect(meta.sent[1]).toMatchObject({ replyTo: follow.id, text: `staff ${STAFF}: @Godown Gupta Traders ka kya haal hai?` });
+    expect(q.id).toBeTruthy();
+  });
+
+  it("it gets the chat: who said what, members by name, itself as Godown", async () => {
+    await approved();
+    await post({ group: GROUP, from: STAFF, text: "Sharma ji kal aayenge" });
+    let seen: AssistantInput | null = null;
+    assistant = { reply: async (i) => ((seen = i), "theek") };
+    await post({ group: GROUP, from: OWNER, text: "@Godown Sharma kab aayenge?" });
+    const h = seen!.history;
+    expect(h.at(-1)).toMatchObject({ from: `staff ${STAFF}`, text: "Sharma ji kal aayenge" });
+    expect(h.some((l) => l.from === "Godown" && l.text.startsWith("✅"))).toBe(true);
+    expect(seen!.asker).toEqual({ name: `owner ${OWNER}`, role: "owner" });
+    expect(seen!.question).toBe("Sharma kab aayenge?");
+  });
+
+  it("a tagged order is still an order: drafted and read back, never saved by the answer", async () => {
+    await post({ group: GROUP, from: STAFF, text: "@Godown Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const [d] = await drafts();
+    expect(d).toMatchObject({ kind: "order", state: "pending", sourceText: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    expect(meta.readBacks).toHaveLength(1);
+    expect(meta.sent).toHaveLength(0);
+    expect(await db.select().from(s.orders)).toHaveLength(0);
+  });
+
+  it("strangers are never answered, tagged or not", async () => {
+    await post({ group: GROUP, from: "+919999999999", text: "@Godown Gupta ka kitna pending hai?" });
+    expect(meta.sent).toHaveLength(0);
+  });
+
+  it("only its own firm: the books and the chat never hold another firm's data", async () => {
+    await approved();
+    const other = await makeCompany(db, "Other Firm");
+    await group(other.company.id, "other-group@g.us");
+    const [otherOwner] = await db.insert(s.users).values({ companyId: other.company.id, phone: "+919700000001", name: "Other owner", role: "owner" }).returning();
+    await post({ group: "other-group@g.us", from: otherOwner.phone, text: "Gupta Traders secret note 999" });
+    const owner = (await memberAsUser(db, otherOwner.id))!;
+    const books = await firmBooks(db, { companyId: owner.companyId, userId: owner.userId, role: owner.role, stockId: owner.stockId });
+    expect(books).not.toContain("D-4012 5 pcs");
+    const [ours] = await db.select().from(s.whatsappGroups).where(eq(s.whatsappGroups.waGroupId, GROUP));
+    const chat = await chatHistory(db, ours, new Date(Date.now() + 60_000));
+    expect(chat.some((l) => l.text.includes("secret note"))).toBe(false);
+  });
+
+  it("over the daily AI limit, it doesn't answer", async () => {
+    deps.overAiLimit = async () => true;
+    await post({ group: GROUP, from: STAFF, text: "@Godown hi" });
+    expect(meta.sent).toHaveLength(0);
   });
 });
 
