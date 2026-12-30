@@ -80,12 +80,16 @@ self.addEventListener("fetch", (event) => {
 
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
-        .then((res) => {
+      // Bind the write to the existing cache. A late response must not
+      // reopen a cache deleted by logout.
+      caches.open(PAGES)
+        .catch(() => null)
+        .then(async (cache) => {
+          const res = await fetch(req);
           // Keep a copy of real pages (not the login redirect) for offline use.
           if (res.ok && !res.redirected && !url.pathname.startsWith("/login")) {
             const copy = res.clone();
-            caches.open(PAGES).then((c) => c.put(url.pathname, copy));
+            void cache?.put(url.pathname, copy).catch(() => {});
           }
           return res;
         })

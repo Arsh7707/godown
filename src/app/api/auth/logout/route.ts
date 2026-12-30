@@ -8,5 +8,7 @@ export async function POST() {
   const token = await sessionToken();
   if (token) await revokeSession(db, token);
   (await cookies()).delete(SESSION_COOKIE);
-  return json({ ok: true });
+  const response = json({ ok: true });
+  response.headers.set("Clear-Site-Data", '"cache", "storage"');
+  return response;
 }

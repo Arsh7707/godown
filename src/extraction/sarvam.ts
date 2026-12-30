@@ -82,7 +82,7 @@ export class SarvamTranscriber implements Transcriber {
       const body = await res.text().catch(() => "");
       // Sarvam has its own idea of a "duplicate" name. Rather than lose the note, read it without the names.
       if (res.status === 400 && terms.length && /keyterm/i.test(body)) {
-        console.warn(`[voice] Sarvam refused the name list, reading without it: ${body.slice(0, 200)}`);
+        console.warn("[voice] Sarvam refused the name list (400), reading without it");
         return this.once(key, data, mimeType, [], signal, retried);
       }
       // Wrong key, or no credit left: the owner has to fix the account.

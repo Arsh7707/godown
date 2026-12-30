@@ -153,8 +153,8 @@ function AddFirm({ t, firms, currentName }: { t: Messages; firms: Firm[]; curren
               { action: "create", name: name.trim(), city: city.trim() || null, state: state || null, stockCompanyId: stock || null, copyTeam },
               { firm: null },
             );
-            // Created and opened: start in the new firm.
-            if (r.ok) window.location.href = "/";
+            // Drop the old firm screen from history and reload the new firm’s metadata.
+            if (r.ok) window.location.replace("/");
             return r;
           })
         }

@@ -40,6 +40,26 @@ describe("OTP login", () => {
     expect(await userForToken(db, token)).toMatchObject({ companyId: co.company.id, role: "owner", phone: OWNER });
   });
 
+  it("rejects 30 days idle without touching the expired session", async () => {
+    const now = new Date();
+    const { showCode } = await requestCode(db, dev, { phone: OWNER }, { now });
+    const { token } = await verifyCode(db, { phone: OWNER, code: showCode! }, { now });
+    expect(await userForToken(db, token, new Date(+now + 30 * 86_400_000))).toBeNull();
+    expect((await db.select().from(s.sessions))[0].lastSeenAt).toEqual(now);
+  });
+
+  it("renews activity but never extends the 90-day absolute expiry", async () => {
+    const now = new Date();
+    const { showCode } = await requestCode(db, dev, { phone: OWNER }, { now });
+    const { token } = await verifyCode(db, { phone: OWNER, code: showCode! }, { now });
+    for (const day of [29, 58, 87]) {
+      const seen = new Date(+now + day * 86_400_000);
+      expect(await userForToken(db, token, seen)).not.toBeNull();
+      expect((await db.select().from(s.sessions))[0].lastSeenAt).toEqual(seen);
+    }
+    expect(await userForToken(db, token, new Date(+now + 90 * 86_400_000))).toBeNull();
+  });
+
   it("stores only hashes", async () => {
     const { showCode } = await requestCode(db, dev, { phone: OWNER });
     const [c] = await db.select().from(s.otpChallenges);

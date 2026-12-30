@@ -1,3 +1,4 @@
+import { logReadFailure } from "@/extraction/log";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { attachments, captures } from "@/db/schema";
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
       const deps = defaultDeps({ onUsage: (u, model) => usage.push(recordClaudeUsage(user.companyId, user.userId, b.captureId!, u, model)) });
       const [image, audio] = await Promise.all([att(b.imageAttachmentId), att(b.audioAttachmentId)]);
       result = await runExtraction(deps, { kind: b.kind, catalog, lang: user.language, text: b.text, image, audio, defaultDate: b.defaultDate && isValidDate(b.defaultDate) ? b.defaultDate : undefined });
-      if (!result.ok) console.warn(`[read] ${b.inputMethod} not read (${result.reason}): ${result.message.slice(0, 300)}`);
+      if (!result.ok) logReadFailure(b.inputMethod!, result);
       if (audio && b.audioSeconds) usage.push(recordSpeechUsage(user.companyId, user.userId, b.captureId, Math.min(b.audioSeconds, 600)));
       await Promise.all(usage);
     }

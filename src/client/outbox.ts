@@ -10,7 +10,7 @@
  *   waits in the Inbox for the user to confirm; nothing is saved unreviewed.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { currentFirm, NetworkError, postJson, upload } from "./api";
+import { currentFirm, signedOut, NetworkError, postJson, upload } from "./api";
 
 /** Name of the firm this screen belongs to (set by the root layout). */
 export function currentFirmName(): string | null {
@@ -70,20 +70,35 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+export async function clearOutbox() {
+  snapshot = [];
+  listeners.forEach((l) => l());
+  if (typeof indexedDB !== "undefined") await tx("readwrite", (store) => store.clear(), true);
+}
+
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>, clearing = false): Promise<T> {
   const db = await open();
-  return new Promise((resolve, reject) => {
-    const r = fn(db.transaction(STORE, mode).objectStore(STORE));
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
+  try {
+    // A sync request that finishes after logout must not recreate a draft.
+    if (signedOut && mode === "readwrite" && !clearing) throw new Error("Signed out");
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = db.transaction(STORE, mode);
+      const r = fn(transaction.objectStore(STORE));
+      transaction.oncomplete = () => resolve(r.result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 // Tiny change feed so screens update when the outbox changes.
 let snapshot: OutboxItem[] = [];
 const listeners = new Set<() => void>();
 async function refresh() {
-  snapshot = ((await tx("readonly", (s) => s.getAll())) as OutboxItem[]).sort((a, b) => a.createdAt - b.createdAt);
+  const items = ((await tx("readonly", (s) => s.getAll())) as OutboxItem[]).sort((a, b) => a.createdAt - b.createdAt);
+  if (signedOut) return;
+  snapshot = items;
   listeners.forEach((l) => l());
 }
 
@@ -124,12 +139,13 @@ const EMPTY: OutboxItem[] = [];
 let running = false;
 /** Sends everything queued, oldest first. Stops at the first network failure; retried later. */
 export async function sync(): Promise<void> {
-  if (running || typeof indexedDB === "undefined") return;
+  if (signedOut || running || typeof indexedDB === "undefined") return;
   running = true;
   try {
     await refresh();
     const here = currentFirm();
     for (const item of snapshot) {
+      if (signedOut) return;
       if (item.state !== "queued") continue;
       // Made in another firm: wait until the app is in that firm again.
       if (item.firm && here && item.firm !== here) continue;
@@ -163,6 +179,7 @@ export async function sync(): Promise<void> {
           await tx("readwrite", (s) => s.put(r.ok ? { ...item, attachmentId, blob: undefined, state: "read" } : { ...item, attachmentId, state: "failed", error: r.code }));
         }
       } catch (e) {
+        if (signedOut) return;
         if (e instanceof NetworkError) break;
         if (e instanceof Error && e.message === "FIRM_CHANGED") continue;
         await tx("readwrite", (s) => s.put({ ...item, state: "failed", error: e instanceof Error ? e.message : "UNKNOWN" }));

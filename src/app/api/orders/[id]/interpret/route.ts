@@ -1,3 +1,4 @@
+import { logReadFailure } from "@/extraction/log";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { attachments } from "@/db/schema";
@@ -60,7 +61,7 @@ export async function POST(req: Request, { params }: RouteContext<"/api/orders/[
       return json({ ok: true, proposal, rev: order.rev });
     } catch (e) {
       await Promise.all(usage);
-      if (e instanceof ExtractionError) console.warn(`[read] order change not read (${e.reason}): ${e.message.slice(0, 300)}`);
+      if (e instanceof ExtractionError) logReadFailure("order change", e);
       if (e instanceof ExtractionError) return fail(e.reason === "empty_input" ? "EMPTY" : "READ_FAILED", 422, { message: e.message, reason: e.reason });
       throw e;
     }
