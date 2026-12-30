@@ -14,7 +14,8 @@ import { normalizePhone } from "@/lib/phone";
 import { ClaudeClassifier } from "./classify";
 import { ClaudeAssistant } from "./assistant";
 import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber, fakeAiWanted } from "./fake-ai";
-import { appSecret, directTestOn, metaApi } from "./meta";
+import { appSecret, directTestOn, metaApi, periskopeSecret } from "./meta";
+import { parsePeriskope, verifyPeriskope } from "./periskope";
 import { verifySignature } from "./signature";
 import { ingestWebhook } from "./ingest";
 import { processDue, type AgentDeps } from "./process";
@@ -116,4 +117,27 @@ export async function draftOfSave(user: SessionUser, entryCaptureId: string | un
 /** After the app saved a WhatsApp draft: mark it approved (or edited), and post the one confirmation. */
 export async function afterAppSave(user: SessionUser, draft: DraftRow, body: SaveBody, entityId: string | null) {
   if (await afterDraftSaved(db, draft, user, { body, entityId, via: "app" })) processSoon();
+}
+
+/**
+ * A webhook POST from Periskope: the same steps as Meta's (signature, keep
+ * the body, 200, read after), with its own key and its own message shape.
+ */
+export async function receivePeriskope(raw: string, signature: string | null, opts: { inline?: boolean } = {}): Promise<Response> {
+  const secret = periskopeSecret();
+  if (!secret) {
+    console.error("[whatsapp] PERISKOPE_SIGNING_KEY is not set: webhook refused");
+    return new Response("Not configured", { status: 503 });
+  }
+  if (!verifyPeriskope(raw, signature, secret)) return new Response("Bad signature", { status: 401 });
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    body = { unparsed: raw.slice(0, 100_000) };
+  }
+  const r = await ingestWebhook(db, body, (b) => parsePeriskope(b));
+  if (r.newEventIds.length && opts.inline) await processDue(agentDeps(), { ids: r.newEventIds });
+  else if (r.newEventIds.length) processSoon(r.newEventIds);
+  return Response.json({ ok: true, events: r.events, duplicates: r.duplicates });
 }

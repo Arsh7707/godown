@@ -14,5 +14,5 @@ export function proxy(req: NextRequest) {
 
 export const config = {
   // b/ is the bill link sent to parties: no login (the token in it is the key).
-  matcher: ["/((?!login|privacy|b/|api/auth|api/cron|api/whatsapp/webhook|_next/|manifest.webmanifest|sw.js|icons/|favicon.ico|robots.txt).*)"],
+  matcher: ["/((?!login|privacy|b/|api/auth|api/cron|api/whatsapp/webhook|api/whatsapp/periskope|_next/|manifest.webmanifest|sw.js|icons/|favicon.ico|robots.txt).*)"],
 };

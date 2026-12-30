@@ -66,6 +66,17 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
   return { sent };
 }
 
+/**
+ * Periskope sometimes answers a send with only its own provisional id; the
+ * bot's copy of the message then arrives through the webhook with both ids.
+ * The real one replaces the provisional one, so a reply quoting it is found.
+ */
+export async function linkOwnMessage(db: Db, uniqueId: string, waMessageId: string) {
+  if (uniqueId === waMessageId) return 0;
+  const rows = await db.update(whatsappOutbound).set({ waMessageId, updatedAt: new Date() }).where(eq(whatsappOutbound.waMessageId, uniqueId)).returning({ id: whatsappOutbound.id });
+  return rows.length;
+}
+
 const RANK = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4, merged: 0 } as const;
 
 /**
