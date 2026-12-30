@@ -127,6 +127,13 @@
       "when": 1798626040311,
       "tag": "0017_count_time",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798627213140,
+      "tag": "0018_bill_append_only",
+      "breakpoints": true
     }
   ]
 }
