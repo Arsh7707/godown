@@ -134,6 +134,13 @@
       "when": 1798627213140,
       "tag": "0018_bill_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798628605552,
+      "tag": "0019_ledger_indexes",
+      "breakpoints": true
     }
   ]
 }

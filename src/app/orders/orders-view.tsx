@@ -1,37 +1,90 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useMessages } from "@/i18n/provider";
-import type { OrderListRow } from "@/ledger/queries";
-import { searchList } from "@/lib/search";
+import type { OrderFilter, OrderPage } from "@/ledger/queries";
+import { getJson, NetworkError } from "@/client/api";
+import { ORDERS_PER_PAGE } from "@/lib/paging";
+import { errorText } from "@/components/entry/entry-form";
 import { OrderRow } from "@/components/order-bits";
-import { orderStatus } from "@/components/ui/status";
 import { Chips, SearchInput } from "@/components/ui/field";
-import { EmptyState, NoMatch } from "@/components/ui/feedback";
+import { EmptyState, LoadError, NoMatch } from "@/components/ui/feedback";
 import { ActionBar, Page } from "@/components/ui/screen";
-import { ButtonLink } from "@/components/ui/button";
+import { Button, ButtonLink } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icons";
 
-type Filter = "open" | "done" | "cancelled" | "all";
-
-/** Every order, open ones first by default; pending balance is the big number on each row. */
-export function OrdersView({ orders, canEnter, itemId }: { orders: OrderListRow[]; canEnter: boolean; itemId?: string }) {
+/**
+ * Orders a page at a time, open ones first by default; pending balance is the
+ * big number on each row. The filter and search run on the server, over every
+ * order.
+ */
+export function OrdersView({ firstPage, canEnter }: { firstPage: OrderPage; canEnter: boolean }) {
   const { t } = useMessages();
-  const [filter, setFilter] = useState<Filter>("open");
+  const [filter, setFilter] = useState<OrderFilter>("open");
   const [q, setQ] = useState("");
-  const withStatus = useMemo(() => orders.map((o) => ({ o, s: orderStatus(o) })), [orders]);
-  const forItem = itemId ? withStatus.filter(({ o }) => o.lines.some((l) => l.itemId === itemId)) : withStatus;
-  const itemName = itemId ? orders.flatMap((o) => o.lines).find((l) => l.itemId === itemId)?.itemName : undefined;
-  const count = (f: Filter) => forItem.filter(({ s }) => matches(f, s)).length;
-  const shown = searchList(
-    forItem.filter(({ s }) => matches(filter, s)),
-    q,
-    ({ o }) => [o.partyName, ...o.lines.map((l) => l.itemName)],
+  /** What is on screen: may trail `filter` and `q` while the next answer is on its way. */
+  const [page, setPage] = useState(firstPage);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  /** Goes up on "Try again". */
+  const [attempt, setAttempt] = useState(0);
+  const seq = useRef(0);
+  const shownCount = useRef(firstPage.orders.length);
+  const asked = useRef({ filter, q });
+  useEffect(() => {
+    shownCount.current = page.orders.length;
+  }, [page]);
+
+  const itemId = firstPage.itemId;
+  const load = useCallback(
+    async (params: { offset?: number; limit?: number }) => {
+      const my = ++seq.current;
+      setBusy(true);
+      setErr(null);
+      const query = new URLSearchParams({ filter, q });
+      if (itemId) query.set("item", itemId);
+      for (const [k, v] of Object.entries(params)) query.set(k, String(v));
+      try {
+        const r = await getJson<{ page: OrderPage }>(`/api/orders?${query}`);
+        if (my !== seq.current) return;
+        if (!r.ok) return setErr(errorText(t, r.code));
+        // A later page adds to what is shown (skipping any that moved down as new orders came in).
+        setPage((old) => {
+          if (!params.offset) return r.page;
+          const have = new Set(old.orders.map((o) => o.orderId));
+          return { ...r.page, orders: [...old.orders, ...r.page.orders.filter((o) => !have.has(o.orderId))] };
+        });
+      } catch (e) {
+        if (my === seq.current) setErr(e instanceof NetworkError ? t.err.NETWORK : t.err.UNKNOWN);
+      } finally {
+        if (my === seq.current) setBusy(false);
+      }
+    },
+    [filter, q, itemId, t],
   );
 
+  // The server rendered the first page; ask again when the filter or search changes, or the screen is refreshed.
+  const rendered = useRef(firstPage);
+  useEffect(() => {
+    const newFilter = asked.current.filter !== filter || asked.current.q !== q;
+    if (!newFilter && !attempt && rendered.current === firstPage) return;
+    const id = setTimeout(
+      () => {
+        asked.current = { filter, q };
+        rendered.current = firstPage;
+        // A refresh keeps as many rows as were showing.
+        void load({ limit: newFilter ? ORDERS_PER_PAGE : Math.max(ORDERS_PER_PAGE, shownCount.current) });
+      },
+      newFilter ? 200 : 0,
+    );
+    return () => clearTimeout(id);
+  }, [filter, q, firstPage, attempt, load]);
+
+  const { orders: shown, counts, itemName, nextOffset } = page;
+
   // Nothing under this filter: with no orders at all, or no open ones, the next step is a new order.
-  const offerNew = canEnter && !shown.length && !q && (filter === "open" || !forItem.length);
+  const offerNew = canEnter && !shown.length && !page.q && (page.filter === "open" || !counts.all);
   const newOrder = (
     <ButtonLink href="/order/new" variant="primary" size="lg" block icon="plus">
       {t.newOrder}
@@ -56,36 +109,37 @@ export function OrdersView({ orders, canEnter, itemId }: { orders: OrderListRow[
         label={t.ui.orders.filter}
         value={filter}
         onChange={setFilter}
-        options={(["open", "done", "cancelled", "all"] as const).map((f) => ({ value: f, label: `${t.ui.orders[f]} · ${count(f)}` }))}
+        options={(["open", "done", "cancelled", "all"] as const).map((f) => ({ value: f, label: `${t.ui.orders[f]} · ${counts[f]}` }))}
       />
-      {shown.length ? (
-        <ul className="space-y-3">
-          {shown.map(({ o }) => (
-            <li key={o.orderId}>
-              <OrderRow t={t} o={o} />
-            </li>
-          ))}
-        </ul>
-      ) : q || (!offerNew && forItem.length > 0) ? (
-        <NoMatch
-          t={t}
-          onClear={() => {
-            setQ("");
-            setFilter("all");
-          }}
-        />
-      ) : (
-        <EmptyState icon="orders" title={t.ui.orders.none} hint={filter === "open" ? t.p.nothingPending : t.ui.orders.noneHint} action={offerNew && newOrder} />
-      )}
+      {err && <LoadError t={t} text={err} onRetry={() => setAttempt((n) => n + 1)} />}
+      <div aria-busy={busy} className={`space-y-3 ${busy ? "opacity-60" : ""}`}>
+        {shown.length ? (
+          <ul className="space-y-3">
+            {shown.map((o) => (
+              <li key={o.orderId}>
+                <OrderRow t={t} o={o} />
+              </li>
+            ))}
+          </ul>
+        ) : page.q || (!offerNew && counts.all > 0) ? (
+          <NoMatch
+            t={t}
+            onClear={() => {
+              setQ("");
+              setFilter("all");
+            }}
+          />
+        ) : (
+          <EmptyState icon="orders" title={t.ui.orders.none} hint={page.filter === "open" ? t.p.nothingPending : t.ui.orders.noneHint} action={offerNew && newOrder} />
+        )}
+        {nextOffset !== null && (
+          <Button variant="secondary" size="lg" block disabled={busy} onClick={() => void load({ offset: nextOffset })}>
+            {t.ui.orders.loadMore}
+          </Button>
+        )}
+      </div>
       {/* One New order button at a time: in the empty list, or pinned at the bottom. */}
       {canEnter && !offerNew && <ActionBar>{newOrder}</ActionBar>}
     </Page>
   );
-}
-
-function matches(f: Filter, s: ReturnType<typeof orderStatus>) {
-  if (f === "all") return true;
-  if (f === "done") return s === "fulfilled";
-  if (f === "cancelled") return s === "cancelled";
-  return s !== "fulfilled" && s !== "cancelled";
 }

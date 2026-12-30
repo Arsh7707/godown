@@ -10,16 +10,17 @@
  * 3 dabba"). Dispatches count by their current revision: a cancelled dispatch
  * is left out, a corrected one counts as corrected. Owners and viewers.
  */
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
-import { items, parties } from "@/db/schema";
+import { dispatchLines, dispatchRevisions } from "@/db/schema";
 import { LedgerError } from "@/lib/errors";
 import { daysBetween, isValidDate, todayIST } from "@/lib/dates";
 import { unitKey, unitLabel } from "@/lib/units";
 import { balance, isOverdue, daysOld } from "@/ledger/domain";
-import { loadState } from "@/ledger/state";
+import { firmItems, firmParties } from "@/ledger/names";
+import { countingDispatches, loadDispatchLines, loadLines } from "@/ledger/state";
 import { stockOf, type Ctx } from "@/ledger/service";
-import { loadPoolState, stockOverview } from "@/stock/service";
+import { stockOverview } from "@/stock/service";
 
 export const MAX_RANGE_DAYS = 3 * 366;
 export const DEFAULT_SLOW_DAYS = 30;
@@ -49,21 +50,27 @@ export async function buildReport(db: Db, ctx: Ctx, input: ReportInput) {
   const slowDays = Math.min(Math.max(Math.round(input.slowDays ?? DEFAULT_SLOW_DAYS), 1), 3650);
 
   const stockId = stockOf(ctx);
-  const [state, pool, ps, its, stock] = await Promise.all([
-    loadState(db, ctx.companyId),
-    loadPoolState(db, stockId),
-    db.select({ id: parties.id, name: parties.name }).from(parties).where(eq(parties.companyId, ctx.companyId)),
-    db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(eq(items.companyId, stockId)),
+  const [sent, got, open, lastSentRows, ps, its, stock] = await Promise.all([
+    loadDispatchLines(db, ctx.companyId, { from, to }),
+    loadLines(db, ctx.companyId, { from, to }),
+    loadLines(db, ctx.companyId, { openOnly: true }),
+    // Slow stock: when each item last went out, from any firm sharing the godown.
+    db
+      .select({ itemId: dispatchLines.itemId, unit: dispatchLines.unit, date: sql<string>`max(${dispatchRevisions.dispatchDate})::text` })
+      .from(dispatchRevisions)
+      .innerJoin(dispatchLines, eq(dispatchLines.dispatchRevisionId, dispatchRevisions.id))
+      .where(countingDispatches(db, { poolOf: stockId }))
+      .groupBy(dispatchLines.itemId, dispatchLines.unit),
+    firmParties(db, ctx.companyId),
+    firmItems(db, stockId),
     stockOverview(db, ctx),
   ]);
   const partyName = new Map(ps.map((p) => [p.id, p.name]));
   const item = new Map(its.map((i) => [i.id, i]));
   const unitOf = (itemId: string, unit: string | null) => unitLabel(unit, item.get(itemId)?.unit ?? "");
   const nameOf = (itemId: string) => item.get(itemId)?.name ?? "—";
-  const inRange = (d: string) => d >= from && d <= to;
 
   // ---- dispatched
-  const sent = state.dispatchLines.filter((d) => inRange(d.dispatchDate));
   const dTotal: ByUnit = {};
   const byDay = new Map<string, { date: string; dispatches: Set<string>; qty: ByUnit }>();
   const dByParty = new Map<string, { partyId: string; name: string; dispatches: Set<string>; qty: ByUnit }>();
@@ -88,7 +95,6 @@ export async function buildReport(db: Db, ctx: Ctx, input: ReportInput) {
   }
 
   // ---- orders received in the range (as they stand now)
-  const got = state.lines.filter((l) => inRange(l.orderDate));
   const oByParty = new Map<string, { partyId: string; name: string; orders: Set<string>; ordered: ByUnit; sent: ByUnit; pending: ByUnit }>();
   const oByItem = new Map<string, { itemId: string; name: string; unit: string; ordered: number; sent: number; cancelled: number; pending: number }>();
   const orderIds = new Set<string>();
@@ -115,9 +121,8 @@ export async function buildReport(db: Db, ctx: Ctx, input: ReportInput) {
   // ---- pending now
   const pByParty = new Map<string, { partyId: string; name: string; pending: ByUnit; oldestDays: number; overdue: number }>();
   const pByItem = new Map<string, { itemId: string; name: string; unit: string; pending: number; parties: Set<string>; overdue: number }>();
-  for (const l of state.lines) {
+  for (const l of open) {
     const b = balance(l);
-    if (!b) continue;
     const u = unitOf(l.itemId, l.unit);
     const late = isOverdue(l, today) ? 1 : 0;
     const p = pByParty.get(l.partyId) ?? { partyId: l.partyId, name: partyName.get(l.partyId) ?? "—", pending: {}, oldestDays: 0, overdue: 0 };
@@ -134,11 +139,7 @@ export async function buildReport(db: Db, ctx: Ctx, input: ReportInput) {
   }
 
   // ---- slow stock: in the godown, not sent for a while (any firm sharing the godown counts as sent)
-  const lastSent = new Map<string, string>();
-  for (const d of pool.dispatchLines) {
-    const k = unitKey(d.itemId, d.unit);
-    if (!lastSent.has(k) || lastSent.get(k)! < d.dispatchDate) lastSent.set(k, d.dispatchDate);
-  }
+  const lastSent = new Map(lastSentRows.map((r) => [unitKey(r.itemId, r.unit), r.date]));
   const slow = stock
     .filter((r) => r.inStock > 0)
     .map((r) => {

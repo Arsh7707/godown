@@ -31,7 +31,7 @@ import {
   type PlannedDispatchLine,
   type PlannedLink,
 } from "./domain";
-import { currentDispatchRevisions, currentOrderRevisions, loadState } from "./state";
+import { currentDispatchRevisions, currentOrderRevisions, loadDispatchLines, loadLines, loadState } from "./state";
 
 export type Role = "owner" | "staff" | "viewer";
 export type Channel = "app" | "whatsapp";
@@ -277,8 +277,8 @@ export async function createOrder(db: Db, ctx: Ctx, input: CreateOrderInput): Pr
 
       let applied: PlannedLink[] = [];
       if (input.applyUnmatched) {
-        const state = await loadState(tx, ctx.companyId, { partyId: input.partyId });
-        applied = planApplyUnmatched(state.dispatchLines, newLines);
+        const waiting = await loadDispatchLines(tx, ctx.companyId, { partyId: input.partyId, unmatchedOnly: true });
+        applied = planApplyUnmatched(waiting, newLines);
         await insertLinks(tx, ctx, applied);
       }
 
@@ -309,9 +309,8 @@ export async function createOrder(db: Db, ctx: Ctx, input: CreateOrderInput): Pr
 /** Unmatched dispatch quantity for a party (optionally only for some items), to offer when a new order is confirmed. */
 export async function findUnmatched(db: Db, ctx: Ctx, partyId?: string, itemIds?: string[]) {
   authorize(ctx, "read");
-  const state = await loadState(db, ctx.companyId, { partyId });
-  return state.dispatchLines
-    .filter((d) => unmatched(d) > 0 && (!itemIds || itemIds.includes(d.itemId)))
+  const waiting = await loadDispatchLines(db, ctx.companyId, { partyId, itemIds, unmatchedOnly: true });
+  return waiting
     .map((d) => ({ ...d, unmatched: unmatched(d) }));
 }
 
@@ -352,7 +351,7 @@ export async function correctOrder(db: Db, ctx: Ctx, orderId: string, input: Cor
     );
     const lines = await resolveUnits(tx, stockOf(ctx), parsed);
 
-    const { lines: before } = await loadState(tx, ctx.companyId, { orderId });
+    const before = await loadLines(tx, ctx.companyId, { orderId });
     const beforeById = new Map(before.map((l) => [l.orderLineId, l]));
     const anyDispatched = before.some((l) => l.dispatched > 0);
 
@@ -460,7 +459,7 @@ export async function cancelOrder(db: Db, ctx: Ctx, orderId: string, input: { ba
     if (cur.rev !== input.baseRev) throw new LedgerError("STALE_REVISION", "Order was changed by someone else", { currentRev: cur.rev });
     if (cur.status === "cancelled") throw new LedgerError("ALREADY_CANCELLED", "Order is already cancelled");
 
-    const { lines } = await loadState(tx, ctx.companyId, { orderId });
+    const lines = await loadLines(tx, ctx.companyId, { orderId });
     const { id: _id, rev: _rev, createdAt: _c, ...rest } = cur;
     const [rev] = await tx
       .insert(orderRevisions)
@@ -526,8 +525,8 @@ export async function previewDispatch(db: Db, ctx: Ctx, input: DispatchFields, o
   authorize(ctx, "create");
   const lines = await resolveUnits(db, stockOf(ctx), validateDispatch(ctx, input));
   // When editing a dispatch, preview as if its current version were not there.
-  const state = await loadState(db, ctx.companyId, { partyId: input.partyId, excludeDispatchId: opts.excludeDispatchId });
-  return toPlan(planFifo(input.partyId, state.lines, lines));
+  const open = await loadLines(db, ctx.companyId, { partyId: input.partyId, excludeDispatchId: opts.excludeDispatchId, openOnly: true });
+  return toPlan(planFifo(input.partyId, open, lines));
 }
 
 function toPlan(lines: PlannedDispatchLine[]): DispatchPlan {
@@ -568,8 +567,8 @@ async function writeDispatchRevision(
 
   let plan: PlannedDispatchLine[] = [];
   if (allocate) {
-    const state = await loadState(tx, ctx.companyId, { partyId: input.partyId, excludeDispatchId: dispatchId });
-    plan = planFifo(input.partyId, state.lines, lines);
+    const open = await loadLines(tx, ctx.companyId, { partyId: input.partyId, excludeDispatchId: dispatchId, openOnly: true });
+    plan = planFifo(input.partyId, open, lines);
   }
   for (const [i, l] of lines.entries()) {
     const [dl] = await tx
@@ -764,7 +763,11 @@ export async function linkMany(db: Db, ctx: Ctx, input: { dispatchLineId: string
   const wanted = input.map((l) => ({ ...l, qty: toPositiveCenti(l.quantity) }));
   return db.transaction(async (tx) => {
     await lockFirm(tx, ctx);
-    const state = await loadState(tx, ctx.companyId);
+    const [dLines, oLines] = await Promise.all([
+      loadDispatchLines(tx, ctx.companyId, { dispatchLineIds: wanted.map((w) => w.dispatchLineId) }),
+      loadLines(tx, ctx.companyId, { orderLineIds: wanted.map((w) => w.orderLineId) }),
+    ]);
+    const state = { dispatchLines: dLines, lines: oLines };
     const dLeft = new Map(state.dispatchLines.map((d) => [d.dispatchLineId, unmatched(d)]));
     const oLeft = new Map(state.lines.map((o) => [o.orderLineId, balance(o)]));
     const links: PlannedLink[] = [];

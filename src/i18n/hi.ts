@@ -224,6 +224,7 @@ export const hi: Messages = {
     actions: "क्या करना है?",
     orders: {
       title: "ऑर्डर",
+      loadMore: "और दिखाएँ",
       search: "पार्टी या माल खोजें…",
       filter: "दिखाएँ",
       open: "चालू",

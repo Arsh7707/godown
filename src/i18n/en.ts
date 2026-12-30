@@ -232,6 +232,7 @@ export const en = {
     actions: "What do you want to do?",
     orders: {
       title: "Orders",
+      loadMore: "Show more",
       search: "Search party or item…",
       filter: "Show",
       open: "Open",
