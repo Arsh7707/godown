@@ -4,9 +4,12 @@
  */
 import { readFileSync } from "node:fs";
 import { test as base, expect, type Page } from "@playwright/test";
-import { SEED_FILE, type RoleName } from "./env";
+import { SEED_FILE, type LoginName } from "./env";
+
+export type ApiRecords = { partyId: string; itemId: string; orderId: string; dispatchId: string };
 
 export type Seed = {
+  fuzzer: ApiRecords;
   companyId: string;
   fabricsId: string;
   sharma: string;
@@ -24,7 +27,7 @@ export type Seed = {
   unbilledDispatchId: string;
 };
 
-export const stateFile = (role: RoleName) => `e2e/.state/${role}.json`;
+export const stateFile = (role: LoginName) => `e2e/.state/${role}.json`;
 
 /**
  * Noise that is not a bug: a deliberate 4xx, the offline test cutting the

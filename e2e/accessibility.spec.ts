@@ -7,15 +7,15 @@
  */
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, stateFile } from "./fixtures";
-
-const SCREENS = ["/", "/orders", "/order/new", "/dispatch/new", "/pending", "/dispatches", "/stock", "/stock/in", "/unmatched", "/history", "/reports", "/activity", "/manage", "/manage/items", "/manage/clients", "/firms", "/inbox"];
+import { SCREENS } from "./screens";
 
 test.use({ storageState: stateFile("owner") });
 
-test("main screens have no serious accessibility problems", async ({ page }, info) => {
+test("main screens have no serious accessibility problems", async ({ page, seed }, info) => {
   const found: string[] = [];
   const report: string[] = [];
-  for (const path of [...SCREENS, "/login"]) {
+  const main = SCREENS.filter((screen) => screen.main).map((screen) => screen.path(seed));
+  for (const path of [...main, "/login"]) {
     if (path === "/login") await page.context().clearCookies();
     await page.goto(path, { waitUntil: "networkidle" });
     const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

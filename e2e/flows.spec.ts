@@ -101,8 +101,20 @@ test.describe("staff at work", () => {
   });
 
   test("sending more than is in stock asks first, then goes negative", async ({ page }) => {
-    await fillEntry(page, "/dispatch/new", "Gupta Traders", [["Rayon Plain", "50"]]);
-    await page.getByRole("button", { name: "Save" }).click();
+    // Hold both the debounced preview and the immediate Save check until Save is waiting.
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/dispatches/preview", async (route) => {
+      await pending;
+      await route.continue();
+    });
+    try {
+      await fillEntry(page, "/dispatch/new", "Gupta Traders", [["Rayon Plain", "50"]]);
+      await page.getByRole("button", { name: "Save" }).click();
+      await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+    } finally {
+      release();
+    }
     await expect(page.getByRole("alert").filter({ hasText: "Rayon Plain" })).toBeVisible();
     await page.getByRole("button", { name: "Send anyway" }).click();
     await saved(page);
