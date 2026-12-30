@@ -26,7 +26,7 @@ process.ts   group id → firm (unknown group: kept, "unrouted", nothing else)
              sender phone → member (users table) (stranger: "unknown sender" draft, never read)
              reply quoting a draft or its read-back, whole reply "ok/👍" → approve (owner/supervisor):
                                                                          new parties/items created, then saved
-             short reply starting "nahi/galat/❌"                        → reject, silently
+             bare "no" ("nahi", "galat hai", "rehne do", ❌)            → reject, silently
              any other reply to a pending reading ("nahi, 6 pcs")      → correction: read again, new read-back
              reply to "which party?"                                   → answer for the pick
              tagged "@Godown …" / its number, a reply to the agent, or a 1:1 chat
@@ -168,10 +168,12 @@ that chat. Phones that aren't members of any firm are still ignored.
 4. Meta app → **WhatsApp → Configuration → Webhook**: callback URL
    `https://<your app>/api/whatsapp/webhook`, verify token = the one you made
    up → **Verify and save** → subscribe to **messages**.
-5. From your phone, message the test number. The chat starts in the first firm
-   your phone belongs to. To use a **test firm** instead (recommended, so test
-   orders don't land in a real firm): add your phone to that firm, then on
-   /admin/whatsapp **Link** the firm to group id `direct:+91XXXXXXXXXX` (your phone).
+5. From your phone, message the test number. If your phone belongs to one firm,
+   the chat starts there. If it belongs to **several**, nothing is read until, on
+   /admin/whatsapp, you **Link** one of them to group id `direct:+91XXXXXXXXXX`
+   (your phone); the waiting message is then read. To use a **test firm** (so
+   test orders don't land in a real firm): add your phone to it and link it the
+   same way.
 6. Open the Inbox of that firm: the draft is there. Approve it there, or
    reply "ok" to your message in WhatsApp.
 

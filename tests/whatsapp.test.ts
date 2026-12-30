@@ -172,6 +172,18 @@ describe("approval replies", () => {
     expect(parseDecision("nahi, ye galat hai")).toEqual({ action: "reject", reason: "nahi, ye galat hai" });
     expect(parseDecision("❌")).toMatchObject({ action: "reject" });
   });
+  it("approve in Punjabi: romanised and Gurmukhi", () => {
+    for (const t of ["hanji", "Hanji 👍", "theek aa", "thik aa", "theek aa ji", "sahi aa", "aaho", "ਹਾਂ ਜੀ", "ਹਾਂਜੀ", "ਠੀਕ ਆ", "ਠੀਕ ਹੈ", "ਠੀਕ ਹੈ ਜੀ", "ਸਹੀ ਆ"]) expect(parseDecision(t), t).toEqual({ action: "approve" });
+    for (const t of ["aa", "aa jao", "theek nahi", "theek aa par 6 pcs", "hanji kal bhejna", "ਠੀਕ ਨਹੀਂ"]) expect(parseDecision(t), t).toBeNull();
+  });
+  it("only a bare no rejects", () => {
+    for (const t of ["nahi", "No", "cancel", "galat hai", "mat karo", "rehne do", "nahi chahiye", "don't save", "do not save", "nahi nahi", "cancel kar do", "order cancel karo", "wrong party", "ਨਹੀਂ", "रहने दो", "👎"])
+      expect(parseDecision(t), t).toEqual({ action: "reject", reason: t });
+  });
+  it("a no that says what is right instead is a correction, not a rejection", () => {
+    for (const t of ["nahi, party Mehta hai", "nahi Mehta hai", "nahi Sharma nahi Mehta", "galat, poplin hai", "no, Gupta", "nahi, do", "nahi do chahiye", "not ok", "do"])
+      expect(parseDecision(t), t).toBeNull();
+  });
   it("picks from a which-party question by number or name", () => {
     const c = [
       { id: "a", name: "Sharma Textiles" },
@@ -187,6 +199,10 @@ describe("classification", () => {
   it("greetings, thanks and emoji are chatter without asking the AI", () => {
     for (const t of ["Good morning ji 🙏", "ok", "thank you", "🙏🙏", "जय श्री राम", "hmm"]) expect(obviousChatter(t), t).toBe(true);
     for (const t of ["Sharma ko 20 pcs", "kitna pending hai Sharma ka?", "ok 20 aur bhejo"]) expect(obviousChatter(t), t).toBe(false);
+  });
+  it("Punjabi greetings are chatter, but the words alone in business talk are not", () => {
+    for (const t of ["sat sri akal", "Sat Sri Akal ji 🙏", "ssa", "ssa ji", "ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ", "ਸਤਿ ਸ਼੍ਰੀ ਅਕਾਲ ਜੀ"]) expect(obviousChatter(t), t).toBe(true);
+    for (const t of ["sat", "sat sri akal Sharma ka maal bhejo"]) expect(obviousChatter(t), t).toBe(false);
   });
   it("the fake sorts the fixture kinds", async () => {
     const c = new FakeClassifier();
@@ -458,6 +474,13 @@ describe("approving", () => {
     expect(meta.readBacks).toHaveLength(3);
   });
 
+  it("\"nahi, party … hai\" corrects the draft instead of throwing it away", async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: OWNER, text: "nahi, party Sharma Textiles hai", replyTo: order.id });
+    expect((await events()).at(-1)!.outcome).toBe("corrected:1");
+    expect((await drafts()).map((d) => d.state)).toEqual(["rejected", "pending"]);
+  });
+
   it("rejecting by reply says nothing and records who and why", async () => {
     const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
     await post({ group: GROUP, from: OWNER, text: "nahi, galat party", replyTo: order.id });
@@ -686,6 +709,38 @@ describe("one-to-one test mode (Meta's test number)", () => {
     expect(moved.companyId).toBe(other.id);
     await expect(linkGroup(db, { companyId: stranger.id, waGroupId: GROUP })).resolves.toBeTruthy();
     await expect(linkGroup(db, { companyId: other.id, waGroupId: GROUP })).rejects.toThrow(/another firm/);
+  });
+
+  /** OWNER's own firm (the earlier membership) plus a demo firm. */
+  async function secondFirm() {
+    const [demo] = await db.insert(s.companies).values({ name: "Demo" }).returning();
+    await db.insert(s.users).values({ companyId: demo.id, phone: OWNER, name: "Me", role: "owner" });
+    return demo;
+  }
+
+  it("on: a phone in several firms is not bound to any until the admin links its chat", async () => {
+    deps.directTest = true;
+    const demo = await secondFirm();
+    await post({ group: "", from: OWNER, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    expect(await db.select().from(s.whatsappGroups)).toHaveLength(0);
+    expect(await events()).toMatchObject([{ state: "unrouted", outcome: "unknown_group", waGroupId: `direct:${OWNER}` }]);
+    expect(await drafts()).toHaveLength(0);
+    expect(meta.readBacks).toHaveLength(0);
+
+    // Linking it reads the waiting message, in the chosen firm only.
+    await linkGroup(db, { companyId: demo.id, waGroupId: `direct:${OWNER}` });
+    await processDue(deps);
+    expect(await drafts(demo.id)).toHaveLength(1);
+    expect(await drafts()).toHaveLength(0);
+  });
+
+  it("on: a phone in several firms uses the firm its chat was linked to", async () => {
+    deps.directTest = true;
+    const demo = await secondFirm();
+    await linkGroup(db, { companyId: demo.id, waGroupId: `direct:${OWNER}` });
+    await post({ group: "", from: OWNER, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    expect(await drafts(demo.id)).toHaveLength(1);
+    expect(await drafts()).toHaveLength(0);
   });
 
   it("on: a phone in no firm is still ignored", async () => {
