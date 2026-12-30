@@ -499,7 +499,9 @@ describe("approving", () => {
       await ingestWebhook(db, messageBody({ group: GROUP, from: OWNER, text: "ok", replyTo: id, id: m }).body);
     await processDue(deps);
     expect(meta.sent).toHaveLength(1);
-    expect(meta.sent[0].text.split("\n\n")).toHaveLength(2);
+    expect(meta.sent[0].text.match(/^✅ Order · /gm)).toHaveLength(2);
+    expect(meta.sent[0].text).toContain("Party: Gupta Traders\n\n• D-4012 — 1 pcs");
+    expect(meta.sent[0].text).toContain("Party: Sharma Textiles\n\n• D-4012 — 2 pcs");
     expect(meta.sent[0].replyTo).toBeNull();
   });
 });
