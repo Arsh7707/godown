@@ -91,9 +91,14 @@ export class FakeExtractor implements Extractor {
 
     const lines: ModelOutput["entries"][number]["lines"] = [];
     for (const seg of text.split(/[,;\n]|\s(?:aur|and|और)\s/)) {
-      const item = req.catalog.items.find((i) => [i.name, ...i.aliases].some((n) => norm(seg).includes(norm(n))));
+      // The longest catalog name in the segment wins, and names under 3 letters
+      // never match: a stray "p" in a shared test catalog would swallow "Probe Cloth".
+      const hits = req.catalog.items
+        .flatMap((i) => [i.name, ...i.aliases])
+        .filter((n) => norm(n).length >= 3 && norm(seg).includes(norm(n)))
+        .sort((a, b) => norm(b).length - norm(a).length);
       const code = /\b([A-Z]-?\d{3,5})\b/.exec(seg)?.[1];
-      const name = item ? ([item.name, ...item.aliases].find((n) => norm(seg).includes(norm(n))) ?? item.name) : code;
+      const name = hits[0] ?? code;
       if (!name) continue;
       const rest = seg.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"), "i"), " ");
       const q = /(\d+(?:\.\d{1,2})?)\s*([\p{L}]+)?/u.exec(rest);
