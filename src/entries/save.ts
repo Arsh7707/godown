@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/db/client";
 import type { SessionUser } from "@/auth/login";
-import { buildShareWith, saveEntryWith, type SaveBody } from "./save-core";
+import { buildShareWith, saveEntryWith, type SaveBody, type ShareEntry } from "./save-core";
 import type { Channel } from "@/ledger/service";
 
 export type { SaveBody } from "./save-core";
@@ -11,8 +11,7 @@ export async function saveEntry(user: SessionUser, kind: "order" | "dispatch", b
   return { result, share: { text: share.text, url: share.url } };
 }
 
-/** Share line for a party's entry, with balances as they are now. */
-export async function buildShare(user: SessionUser, kind: "order" | "dispatch", partyId: string, entryLines: { itemId: string; quantity: string; unit?: string | null }[]) {
-  const { text, url } = await buildShareWith(db, user, kind, partyId, entryLines);
+export async function buildShare(user: SessionUser, kind: "order" | "dispatch", entry: ShareEntry) {
+  const { text, url } = await buildShareWith(db, user, kind, entry);
   return { text, url };
 }

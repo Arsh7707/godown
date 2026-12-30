@@ -44,6 +44,6 @@ export async function POST(req: Request, { params }: RouteContext<"/api/dispatch
     });
     afterStaffAction(user, { action: "dispatch.edit", partyId: b.partyId, lines: b.lines, url: `/dispatches/${id}` });
     afterDispatch(user, b.partyId, b.lines, new Set([...after].filter(([k, q]) => q > (before.get(k) ?? 0)).map(([k]) => k)));
-    return json({ ok: true, rev: r.rev, plan: r.plan, share: await buildShare(user, "dispatch", b.partyId, b.lines) });
+    return json({ ok: true, rev: r.rev, plan: r.plan, share: await buildShare(user, "dispatch", { ...b, date: b.date, partyId: b.partyId, lines: b.lines }) });
   });
 }

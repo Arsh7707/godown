@@ -16,8 +16,9 @@ const en = {
   },
   // sent on WhatsApp after saving
   share: {
-    sent: "{item} {qty} sent, {left} balance",
-    ordered: "{item} {qty} ordered, {left} pending",
+    order: "Order",
+    dispatch: "Dispatch",
+    lr: "LR no.",
     receipt: "Goods in",
     count: "Stock count",
     adjustment: "Stock adjusted",
@@ -998,8 +999,9 @@ const hi: Messages = {
     ],
   },
   share: {
-    sent: "{item} {qty} भेजा, {left} बाकी",
-    ordered: "{item} {qty} का ऑर्डर, {left} बाकी",
+    order: "ऑर्डर",
+    dispatch: "माल भेजा",
+    lr: "बिल्टी नं.",
     receipt: "माल आया",
     count: "स्टॉक गिनती",
     adjustment: "स्टॉक सुधार",

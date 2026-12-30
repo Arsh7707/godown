@@ -24,6 +24,10 @@ import type { ClaudeModel } from "@/extraction/claude";
 import type { ExtractionResult } from "@/extraction/types";
 import { READBACK_MARK } from "@/whatsapp/readback";
 
+function orderConfirmation(party: string, item: string, qty: string) {
+  return expect.stringMatching(new RegExp(`^✅ Order · [^\\n]+\\nParty: ${party}\\n\\n• ${item} — ${qty} \\(Pending: ${qty}\\)$`));
+}
+
 /** The simulator, recording what the agent says: read-backs ("📝 what I read, reply ok") apart from everything else. */
 class RecordingMeta extends SimulatorMeta {
   direct: { phone: string; text: string; replyTo: string | null }[] = [];
@@ -337,13 +341,13 @@ describe("approving", () => {
     expect(rev).toMatchObject({ channel: "whatsapp", partyId: co.gupta.id });
     const pending = await getPending(db, co.owner, { partyId: co.gupta.id });
     expect(pending.byParty[0].balance).toBe(500);
-    expect(meta.sent).toEqual([{ group: GROUP, text: "✅ Gupta Traders: D-4012 5 pcs ordered, 5 pcs pending", replyTo: order.id, id: expect.any(String) }]);
+    expect(meta.sent).toEqual([{ group: GROUP, text: orderConfirmation("Gupta Traders", "D-4012", "5 pcs"), replyTo: order.id, id: expect.any(String) }]);
     expect((await events()).find((e) => e.waMessageId === reply.id)?.outcome).toBe("reply:approved");
     const audit = await db.select().from(s.auditLog).where(eq(s.auditLog.action, "whatsapp.approve"));
     expect(audit).toHaveLength(1);
   });
 
-  it("e2e: partial dispatch → confirmation shows what is still pending", async () => {
+  it("e2e: partial dispatch → confirmation omits the balance retained in the ledger", async () => {
     const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko Cotton Poplin 30 meter bhejna hai" });
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: order.id });
     const sent = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ka maal gaya, Cotton Poplin 12 meter" });
@@ -354,7 +358,7 @@ describe("approving", () => {
       ["dispatch", "approved"],
     ]);
     expect(await db.select().from(s.dispatches)).toHaveLength(1);
-    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: Cotton Poplin 30 meter ordered, 30 meter pending", "✅ Gupta Traders: Cotton Poplin 12 meter sent, 18 meter balance"]);
+    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Gupta Traders", "Cotton Poplin", "30 meter"), expect.stringMatching(/^✅ Dispatch · .+\nParty: Gupta Traders\n\n• Cotton Poplin — 12 meter$/)]);
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(1800);
   });
 
@@ -391,7 +395,7 @@ describe("approving", () => {
     const [o] = await db.select().from(s.orders);
     const [rev] = await db.select().from(s.orderRevisions).where(eq(s.orderRevisions.orderId, o.id));
     expect(rev.partyId).toBe(p.id);
-    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Verma Cloth: D-4012 8 pcs ordered, 8 pcs pending"]);
+    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Verma Cloth", "D-4012", "8 pcs")]);
     expect(order.id).toBe(meta.sent[0].replyTo);
   });
 
@@ -401,7 +405,7 @@ describe("approving", () => {
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
     const [it] = await db.select().from(s.items).where(eq(s.items.name, "Silk Saree"));
     expect(it).toMatchObject({ unit: "pcs" });
-    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: Silk Saree 4 pcs ordered, 4 pcs pending"]);
+    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Gupta Traders", "Silk Saree", "4 pcs")]);
   });
 
   it("a reply that isn't ok or no is a correction: read again, shown again, saved only on ok", async () => {
@@ -417,7 +421,7 @@ describe("approving", () => {
     expect(await db.select().from(s.orders)).toHaveLength(0);
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[1].id });
     expect((await drafts())[1].state).toBe("approved");
-    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: D-4012 6 pcs ordered, 6 pcs pending"]);
+    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Gupta Traders", "D-4012", "6 pcs")]);
     // The first message has nothing pending any more.
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: order.id });
     expect(await db.select().from(s.orders)).toHaveLength(1);
@@ -450,7 +454,7 @@ describe("approving", () => {
     await post({ group: GROUP, from: OWNER, text: "Gupta Traders ko D-4012 3 pcs bhejna hai" });
     expect(await db.select().from(s.orders)).toHaveLength(1);
     expect((await drafts())[1]).toMatchObject({ state: "approved", decidedVia: "auto" });
-    expect(meta.sent.map((m) => m.text)).toEqual(["✅ Gupta Traders: D-4012 3 pcs ordered, 3 pcs pending"]);
+    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Gupta Traders", "D-4012", "3 pcs")]);
     // Not from staff, and not with a new name: those still wait for "ok".
     await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 4 pcs bhejna hai" });
     await post({ group: GROUP, from: OWNER, text: "Verma Cloth ko D-4012 1 pcs bhejna hai" });
@@ -654,7 +658,7 @@ describe("one-to-one test mode (Meta's test number)", () => {
 
     await post({ group: "", from: OWNER, text: "ok", replyTo: order.id });
     expect((await drafts())[0].state).toBe("approved");
-    expect(meta.direct).toEqual([{ phone: OWNER, text: "✅ Gupta Traders: D-4012 5 pcs ordered, 5 pcs pending", replyTo: order.id }]);
+    expect(meta.direct).toEqual([{ phone: OWNER, text: orderConfirmation("Gupta Traders", "D-4012", "5 pcs"), replyTo: order.id }]);
     expect(meta.sent).toHaveLength(0);
   });
 

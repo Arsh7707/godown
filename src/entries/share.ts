@@ -1,25 +1,37 @@
-/**
- * The one-line summary shown after saving, with a WhatsApp share button.
- * Plain text, built from saved data (not AI), in the user's UI language.
- */
+import { formatDay } from "@/lib/dates";
 import { formatQty } from "@/lib/qty";
-import { fill } from "@/lib/text";
 import { messages, type Lang } from "@/i18n/messages";
 
 export interface ShareLine {
   itemName: string;
   unit: string;
-  /** This entry's quantity (centi). */
+  /** Quantities in centi. Only orders include the party's pending balance. */
   quantity: number;
-  /** Party's total balance for this item after saving (centi). */
-  balance: number;
+  balance?: number;
 }
 
-export function shareText(lang: Lang, kind: "order" | "dispatch", partyName: string, lines: ShareLine[]): string {
-  const t = messages(lang).share;
-  const q = (c: number, unit: string) => `${formatQty(c)} ${unit}`;
-  const parts = lines.map((l) => fill(kind === "dispatch" ? t.sent : t.ordered, { item: l.itemName, qty: q(l.quantity, l.unit), left: q(l.balance, l.unit) }));
-  return `${partyName}: ${parts.join("; ")}`;
+interface ShareDetails {
+  date: string;
+  transport?: string | null;
+  lrNumber?: string | null;
+  notes?: string | null;
+}
+
+export function shareText(lang: Lang, kind: "order" | "dispatch", partyName: string, lines: ShareLine[], details: ShareDetails): string {
+  const t = messages(lang);
+  const header = `${t.share[kind]} · ${formatDay(details.date, t.date, { year: true })}\n${t.e.party}: ${partyName}`;
+  const items = lines.map(({ itemName, unit, quantity, balance }) => {
+    const item = `• ${itemName} — ${formatQty(quantity)} ${unit}`;
+    return kind === "order" && balance !== undefined ? `${item} (${t.pending}: ${formatQty(balance)} ${unit})` : item;
+  });
+
+  const shipping = [];
+  if (kind === "dispatch") {
+    if (details.transport?.trim()) shipping.push(`${t.e.transport}: ${details.transport.trim()}`);
+    if (details.lrNumber?.trim()) shipping.push(`${t.share.lr}: ${details.lrNumber.trim()}`);
+  }
+  const notes = details.notes?.trim();
+  return [header, items.join("\n"), shipping.join("\n"), notes && `${t.e.notes}: ${notes}`].filter(Boolean).join("\n\n");
 }
 
 export const whatsappUrl = (text: string) => `https://wa.me/?text=${encodeURIComponent(text)}`;

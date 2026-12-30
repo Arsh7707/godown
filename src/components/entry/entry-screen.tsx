@@ -571,7 +571,7 @@ export function EntryScreen({
               </div>
             ) : (
               <div key={i} className="space-y-3 rounded-card bg-surface p-4 shadow-card">
-                <p className="text-lg break-words">{s.text}</p>
+                <p className="text-lg break-words whitespace-pre-line">{s.text}</p>
                 <a href={s.url} target="_blank" rel="noreferrer" className="flex min-h-14 w-full items-center justify-center gap-2 rounded-control bg-whatsapp text-lg font-semibold text-ink-inverse shadow-card active:brightness-95">
                   <Icon name="share" size={22} />
                   {t.e.share}
