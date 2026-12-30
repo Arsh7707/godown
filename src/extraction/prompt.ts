@@ -34,6 +34,8 @@ Names: copy the party and each item as written (\`as_written\`) and give a Latin
 
 Corrections: if a value is crossed out and rewritten, or corrected in speech ("40, nahi nahi 45"), use only the final value. Never average, combine or estimate numbers; if the final value is unclear, use null.
 
+Chat corrections: an input in the form "Message: …", "Read as: …", "Correction: …" is a chat message, how it was read, and a later reply correcting it. Read the message, then apply the correction: it replaces only what it names (a quantity, a party, an item, a date); keep everything else from the message. A bare quantity ("6 pcs", "nahi 6") replaces the quantity of the only line, or of the line it clearly refers to.
+
 Totals are not items: a stated total of packages or pieces ("ih 10 nag jaane ne", "total 10 bore", "कुल 10 नग") goes in \`notes\`, never as a line.
 
 Quantities: numbers only. Convert number words (paanch = 5, dhai = 2.5, sawa do = 2.25). Do not convert between units; put the unit in \`unit\` as a short English word (pcs, meter, nag, dabba, bora, thaan, kg, ...). nag, dabba and bora are packing units, not pieces: keep them as said, also in summary_full and the original wording in \`quantity_as_written\`.

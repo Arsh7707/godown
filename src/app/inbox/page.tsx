@@ -1,7 +1,7 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { requireUser } from "@/auth/session";
 import { db } from "@/db/client";
-import { users } from "@/db/schema";
+import { users, whatsappGroups } from "@/db/schema";
 import { messages } from "@/i18n/messages";
 import { AppHeader } from "@/components/app-header";
 import type { ExtractionResult } from "@/extraction/types";
@@ -32,11 +32,14 @@ export default async function InboxPage() {
     };
   };
   const canEnter = user.role !== "viewer";
+  const groups = await db.select({ autoApprove: whatsappGroups.autoApprove }).from(whatsappGroups).where(eq(whatsappGroups.companyId, user.companyId));
+  // Only an owner can turn it on or off, and only once the firm has a WhatsApp chat.
+  const auto = user.role === "owner" && groups.length ? { on: groups.some((g) => g.autoApprove) } : null;
   return (
     <>
       <AppHeader companyName={user.companyName} userName={user.name} lang={user.language} back="/" title={t.inbox.title} />
-      <InboxView lang={user.language} canEnter={canEnter} hasWhatsApp={pending.length > 0}>
-        <WhatsAppDrafts lang={user.language} pending={pending.map(view)} recent={decided.map(view)} canEnter={canEnter} />
+      <InboxView lang={user.language} canEnter={canEnter} hasWhatsApp={pending.length > 0 || !!auto}>
+        <WhatsAppDrafts lang={user.language} pending={pending.map(view)} recent={decided.map(view)} canEnter={canEnter} auto={auto} />
       </InboxView>
     </>
   );

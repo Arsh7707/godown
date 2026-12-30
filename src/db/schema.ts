@@ -692,6 +692,8 @@ export const whatsappGroups = pgTable(
     /** Language of the agent's replies in this group. */
     language: languageEnum("language").notNull().default("hi"),
     status: whatsappGroupStatusEnum("status").notNull().default("active"),
+    /** Save an owner's or supervisor's order at once when every name is known and nothing is unclear. Off unless the firm turns it on. */
+    autoApprove: boolean("auto_approve").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

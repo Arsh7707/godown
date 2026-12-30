@@ -4,7 +4,9 @@
  * Deliberately strict: the reply must quote a message that has a pending
  * draft (checked by the caller), and its whole text must be an approval
  * phrase ("ok", "haan ji", "theek hai", 👍). "ok but 40 not 30" approves
- * nothing. A reply that starts with a "no" word rejects, the rest is the reason.
+ * nothing. A short reply that starts with a "no" word rejects ("nahi, galat
+ * party"); one with numbers or more to say is a correction ("nahi, 6 pcs"),
+ * which the caller reads again (see readback.ts).
  */
 const APPROVE = new Set([
   "ok", "okay", "okk", "okey", "k", "haan", "han", "ha", "haa", "haanji", "ji", "jee", "yes", "y", "yup",
@@ -32,7 +34,7 @@ function tokens(text: string): string[] {
 export function parseDecision(text: string | null | undefined): Decision {
   const words = tokens(text ?? "");
   if (!words.length || words.length > 5) return null;
-  if (REJECT.has(words[0])) return { action: "reject", reason: (text ?? "").trim() };
+  if (REJECT.has(words[0])) return /\d/.test(text ?? "") || words.length > 4 ? null : { action: "reject", reason: (text ?? "").trim() };
   // "theek hai", "haan ji", "ok 👍": join pairs too, so "theek hai" = "theekhai".
   const joined = words.join("");
   if (APPROVE.has(joined)) return { action: "approve" };

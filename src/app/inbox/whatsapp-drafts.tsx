@@ -26,13 +26,20 @@ export interface WaDraftView {
 const SURE = 0.8;
 
 /** Entries read from the firm's WhatsApp group, waiting for someone to save or reject them. */
-export function WhatsAppDrafts({ lang, pending, recent, canEnter }: { lang: Lang; pending: WaDraftView[]; recent: WaDraftView[]; canEnter: boolean }) {
+export function WhatsAppDrafts({ lang, pending, recent, canEnter, auto }: { lang: Lang; pending: WaDraftView[]; recent: WaDraftView[]; canEnter: boolean; auto: { on: boolean } | null }) {
   const t = messages(lang);
   const router = useRouter();
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!pending.length && !recent.length) return null;
+  const [autoOn, setAutoOn] = useState(auto?.on ?? false);
+  if (!pending.length && !recent.length && !auto) return null;
+
+  async function toggleAuto(on: boolean) {
+    setAutoOn(on);
+    const r = await postJson("/api/whatsapp/settings", { autoApprove: on }).catch(() => null);
+    if (!r?.ok) setAutoOn(!on);
+  }
 
   async function reject(id: string) {
     setBusy(true);
@@ -62,6 +69,15 @@ export function WhatsAppDrafts({ lang, pending, recent, canEnter }: { lang: Lang
       <h2 id="wa-title" className="text-sm font-semibold uppercase tracking-wide text-ink-subtle">
         💬 {t.wa.title}
       </h2>
+      {auto && (
+        <label className="flex items-start gap-3 rounded-card bg-surface p-4 shadow-card">
+          <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={autoOn} onChange={(e) => void toggleAuto(e.target.checked)} data-testid="wa-auto" />
+          <span>
+            <span className="block font-medium">{t.wa.autoTitle}</span>
+            <span className="block text-sm text-ink-subtle">{t.wa.autoHelp}</span>
+          </span>
+        </label>
+      )}
       {pending.map((d) => (
         <div key={d.id} className="space-y-2 rounded-card bg-surface p-4 shadow-card" data-testid="wa-draft">
           <div className="flex justify-between text-xs uppercase tracking-wide text-ink-subtle">

@@ -1,0 +1,1 @@
+ALTER TABLE "whatsapp_groups" ADD COLUMN "auto_approve" boolean DEFAULT false NOT NULL;
