@@ -323,6 +323,8 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
       const quoted = await draftsQuoted(deps.db, group.companyId, msg.replyTo);
       if (quoted.length) return { ...routed, outcome: await correction(deps, ev, group, sender, input, quoted, msg.text ?? "") };
     }
+    // A reaction only ever answers something waiting: a 👎 on a saved ✅ is not a question for @Godown.
+    if ((ev.payload as { raw?: { reaction?: string } }).raw?.reaction) return { ...routed, outcome: "reaction:nothing_pending" };
     const asked = await whichPartyAsked(deps.db, group.companyId, msg.replyTo);
     if (asked) {
       const pick = pickCandidate(msg.text ?? "", asked);

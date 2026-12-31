@@ -78,6 +78,10 @@ export function parsePeriskope(body: unknown, agentPhone = process.env.WHATSAPP_
   const type = str(b.event_type) ?? str(b.event) ?? "";
   const d = obj(b.data);
   if (type === "message.created") return [messageEvent(d, agentPhone)];
+  if (type === "reaction.created" || type === "reaction.updated") {
+    const r = reactionEvent(d, agentPhone);
+    return r ? [r] : [];
+  }
   if (type === "message.ack.updated") {
     const id = str(d.message_id);
     const ack = Number(d.ack);
@@ -124,6 +128,26 @@ function messageEvent(d: Obj, agentPhone: string | undefined): ParsedEvent {
     senderWaUserId: str(d.author) ?? str(d.sender_phone),
     payload: { provider: "periskope", fromMe, uniqueId: str(d.unique_id), mentioned, message, raw: d },
   };
+}
+
+/** Reactions that mean "ok" and "no". Any other emoji is not a decision, and is dropped. */
+const REACT_OK = new Set(["👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "✅", "👌", "👌🏻", "👌🏼", "👌🏽", "👌🏾", "👌🏿", "✔️", "☑️"]);
+const REACT_NO = new Set(["👎", "👎🏻", "👎🏼", "👎🏽", "👎🏾", "👎🏿", "❌"]);
+
+/**
+ * A 👍 on a message is a reply "ok" to it; a 👎 a reply "nahi". So reacting
+ * to the read-back approves it through the same path as typing "ok", with
+ * the same rules (an owner or supervisor, in that firm's group).
+ */
+function reactionEvent(d: Obj, agentPhone: string | undefined): ParsedEvent | null {
+  const emoji = (str(d.reaction) ?? "").trim();
+  const said = REACT_OK.has(emoji) ? "ok" : REACT_NO.has(emoji) ? "nahi" : null;
+  const on = str(d.message_id) ?? str(obj(d.msg_id)._serialized);
+  const id = str(d.reaction_id) ?? str(obj(d.id)._serialized);
+  if (!said || !on || !id) return null;
+  const sender = str(d.sender_id);
+  const fromMe = obj(d.id).fromMe === true || (!!sender && sender === str(d.org_phone));
+  return messageEvent({ message_id: `${id}:${emoji}`, chat_id: d.chat_id, from_me: fromMe, sender_phone: sender, message_type: "chat", body: said, quoted_message_id: on, timestamp: d.timestamp, reaction: emoji }, agentPhone);
 }
 
 // ---------------------------------------------------------------- out
