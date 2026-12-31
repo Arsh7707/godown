@@ -2,7 +2,7 @@
  * The platform admin's view of the agent, across firms: what came in, what
  * became of it, what failed, what each firm's group costs in messages.
  */
-import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { companies, users, whatsappDrafts, whatsappEvents, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { directPhone } from "./meta";
@@ -134,4 +134,28 @@ export async function firmsWithMembers(db: Db) {
   const firms = await db.select({ id: companies.id, name: companies.name }).from(companies).orderBy(companies.name);
   const members = await db.select({ companyId: users.companyId, phone: users.phone, name: users.name, role: users.role, supervisor: users.supervisor }).from(users).where(eq(users.active, true));
   return firms.map((f) => ({ ...f, members: members.filter((m) => m.companyId === f.id) }));
+}
+
+/**
+ * Whether the agent can still talk: replies waiting too long to go out, or
+ * several failed sends in the last hour, mean the bot's number is down
+ * (phone offline, logged out, banned) or the provider is failing. Checked
+ * by the sweep, which raises an alert outside WhatsApp.
+ */
+export async function agentHealth(db: Db, now = new Date()) {
+  const tenMinAgo = new Date(now.getTime() - 10 * 60_000);
+  const hourAgo = new Date(now.getTime() - 60 * 60_000);
+  const [stuck] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(whatsappOutbound)
+    .where(and(eq(whatsappOutbound.state, "queued"), lt(whatsappOutbound.createdAt, tenMinAgo)));
+  const [failed] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(whatsappOutbound)
+    .where(and(eq(whatsappOutbound.state, "failed"), gte(whatsappOutbound.updatedAt, hourAgo)));
+  const problems: string[] = [];
+  if (stuck.n > 0) problems.push(`${stuck.n} replies waiting more than 10 minutes to go out`);
+  // No error text: these lines go into a public repository's issue. The admin page has it.
+  if (failed.n >= 3) problems.push(`${failed.n} replies failed in the last hour`);
+  return { healthy: problems.length === 0, problems, stuckSends: stuck.n, failedLastHour: failed.n };
 }
