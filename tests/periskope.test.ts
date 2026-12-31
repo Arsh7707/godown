@@ -11,6 +11,7 @@ import { processDue, type AgentDeps } from "@/whatsapp/process";
 import { periskopeBody, type PeriskopeSimMessage } from "@/whatsapp/simulator";
 import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@/whatsapp/fake-ai";
 import { getPending } from "@/ledger/service";
+import { stockLevels } from "@/stock/service";
 import { READBACK_MARK } from "@/whatsapp/readback";
 import { importHistory } from "@/whatsapp/history";
 import { chatHistory } from "@/whatsapp/assistant";
@@ -290,6 +291,31 @@ describe("a firm's existing group through Periskope", () => {
     const texts = chat.map((l) => l.text);
     expect(texts.indexOf("Gupta Traders ko D-4012 9 pcs bhejna hai")).toBeLessThan(texts.indexOf("Sharma ka maal kal jayega"));
     expect(texts.some((t) => t.startsWith("📝 New order …"))).toBe(false);
+  });
+
+  it("goods in from the chat: \"maal aaya\" → read-back → ok → stock up, one confirmation; cancel puts it back", async () => {
+    const inStock = async () => (await stockLevels(db, co.company.id, [co.d4012.id])).get(`${co.d4012.id}|`)?.inStock ?? 0;
+    const before = await inStock();
+    const msg = await post({ group: GROUP, from: STAFF, text: "Maal aaya D-4012 50 pcs" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    expect(readBack.text).toContain("*📦 Goods in*");
+    expect(readBack.text).toContain("• D-4012 — 50 pcs");
+    expect(readBack.text).not.toContain("Party:");
+    expect(await inStock()).toBe(before);
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: readBack.id });
+    expect(await inStock()).toBe(before + 5000);
+    const [d] = await db.select().from(s.whatsappDrafts);
+    expect(d).toMatchObject({ kind: "stock", state: "approved", decidedVia: "reply" });
+    const conf = meta.sent.find((m) => m.text.startsWith("✅"))!;
+    expect(conf).toMatchObject({ replyTo: msg.id });
+    expect(conf.text).toMatch(/^✅ \*Goods in saved\* · .+\n• D-4012 — \+50 pcs \(in stock: [\d.]+ pcs\)$/);
+    // Undo from the chat, like an order.
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: conf.id });
+    const ask = meta.sent.find((m) => m.text.startsWith("❌"))!;
+    expect(ask.text).toContain("goods-in entry");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: ask.id });
+    expect(await inStock()).toBe(before);
+    expect(meta.sent.at(-1)!.text).toBe("✅ Goods-in entry cancelled.");
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {

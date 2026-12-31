@@ -94,6 +94,7 @@ export const hi: Messages = {
     captureVoice: "आवाज़",
     captureText: "मैसेज",
     orderLabel: "ऑर्डर",
+    stockLabel: "माल आया",
     dispatchLabel: "डिस्पैच",
   },
   e: {

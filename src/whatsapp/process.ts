@@ -412,12 +412,13 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     return { ...routed, outcome: "needs_review" };
   }
 
-  const result = await runExtraction(readers.reading, { kind: c.kind, catalog, lang: group.language, text: msg.text, image, transcript });
+  const readKind = c.kind === "stock_in" ? "stock" : c.kind;
+  const result = await runExtraction(readers.reading, { kind: readKind, catalog, lang: group.language, text: msg.text, image, transcript });
   if (!result.ok) {
     if (result.reason === "not_configured" || result.reason === "empty_input") throw new GiveUp(`${result.reason}: ${result.message}`);
     throw new RetryLater(`${result.reason}: ${result.message}`);
   }
-  const drafts = await draftsFromReading(deps.db, input, c.kind, result, c.confidence);
+  const drafts = await draftsFromReading(deps.db, input, readKind, result, c.confidence);
   return { ...routed, outcome: await afterReading(deps, ev, group, sender, drafts, input.waMessageId, "draft") };
 }
 
@@ -462,12 +463,12 @@ async function correction(deps: AgentDeps, ev: EventRow, group: Group, sender: M
 
   const readers = deps.readers({ companyId: group.companyId, userId: sender.id, captureId: `wa-${input.waMessageId}`.slice(0, 80) });
   const catalog = await loadCatalog(deps.db, user.companyId, user.stockId);
-  let kind: "order" | "dispatch" | null = first.kind === "dispatch" ? "dispatch" : first.kind === "order" ? "order" : null;
+  let kind: "order" | "dispatch" | "stock" | null = first.kind === "unclear" ? null : first.kind;
   if (!kind) {
     const c = await readers.classifier.classify({ text, image: null, fromVoice: false }, AbortSignal.timeout(readers.reading.timeoutMs ?? 45_000)).catch((e) => {
       throw new RetryLater(`classify: ${e instanceof Error ? e.message : String(e)}`);
     });
-    kind = c.kind === "dispatch" ? "dispatch" : "order";
+    kind = c.kind === "dispatch" ? "dispatch" : c.kind === "stock_in" ? "stock" : "order";
   }
   const result = await runExtraction(readers.reading, { kind, catalog, lang: group.language, text, transcript: null });
   if (!result.ok) {

@@ -21,7 +21,7 @@ import { users } from "@/db/schema";
 import { verifySignature } from "./signature";
 import { ingestWebhook } from "./ingest";
 import { processDue, type AgentDeps } from "./process";
-import { afterDraftSaved, draftFor, draftIdOf, type DraftRow } from "./drafts";
+import { afterDraftSaved, draftFor, draftIdOf, type DraftRow, type StockLine } from "./drafts";
 import type { SaveBody } from "@/entries/save-core";
 
 let meta: ReturnType<typeof metaApi> | null = null;
@@ -122,8 +122,8 @@ export async function draftOfSave(user: SessionUser, entryCaptureId: string | un
 }
 
 /** After the app saved a WhatsApp draft: mark it approved (or edited), and post the one confirmation. */
-export async function afterAppSave(user: SessionUser, draft: DraftRow, body: SaveBody, entityId: string | null) {
-  if (await afterDraftSaved(db, draft, user, { body, entityId, via: "app" })) processSoon();
+export async function afterAppSave(user: SessionUser, draft: DraftRow, body: SaveBody, entityId: string | null, stock?: StockLine[]) {
+  if (await afterDraftSaved(db, draft, user, { body, entityId, via: "app", stock })) processSoon();
 }
 
 /**

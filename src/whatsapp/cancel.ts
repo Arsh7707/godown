@@ -13,6 +13,7 @@ import type { Db } from "@/db/types";
 import { whatsappDrafts, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { ctxOf } from "@/entries/save-core";
 import { cancelDispatch, cancelOrder } from "@/ledger/service";
+import { reverseStockEntry } from "@/stock/service";
 import { currentDispatchRevisions, currentOrderRevisions } from "@/ledger/state";
 import { LedgerError } from "@/lib/errors";
 import { memberAsUser, type DraftRow } from "./drafts";
@@ -54,7 +55,7 @@ export async function savedEntryQuoted(db: Db, companyId: string, quoted: string
 }
 
 export const cancelAskText = (lang: "hi" | "en", d: DraftRow) => {
-  const kind = d.kind === "dispatch" ? say(lang, "dispatch", "dispatch") : say(lang, "order", "order");
+  const kind = d.kind === "dispatch" ? "dispatch" : d.kind === "stock" ? say(lang, "maal entry", "goods-in entry") : "order";
   return say(lang, `❌ Yeh ${kind} cancel karein?\nIs message pe *ok* reply karo.`, `❌ Cancel this ${kind}?\nReply *ok* to this message.`);
 };
 
@@ -83,7 +84,9 @@ export async function cancelSaved(db: Db, userId: string, draftId: string, reaso
   if (!d?.entityId) return "gone";
   const ctx = ctxOf(user);
   try {
-    if (d.kind === "dispatch") {
+    if (d.kind === "stock") {
+      await reverseStockEntry(db, ctx, d.entityId, reason);
+    } else if (d.kind === "dispatch") {
       const [cur] = await currentDispatchRevisions(db, user.companyId, d.entityId);
       if (!cur) return "gone";
       if (cur.status === "cancelled") return "already";
@@ -104,7 +107,7 @@ export async function cancelSaved(db: Db, userId: string, draftId: string, reaso
 
 export const cancelDoneText = (lang: "hi" | "en", outcome: CancelOutcome, kind: string) =>
   outcome === "cancelled"
-    ? say(lang, `✅ ${kind === "dispatch" ? "Dispatch" : "Order"} cancel ho gaya.`, `✅ ${kind === "dispatch" ? "Dispatch" : "Order"} cancelled.`)
+    ? say(lang, `✅ ${kind === "dispatch" ? "Dispatch" : kind === "stock" ? "Maal entry" : "Order"} cancel ho gaya.`, `✅ ${kind === "dispatch" ? "Dispatch" : kind === "stock" ? "Goods-in entry" : "Order"} cancelled.`)
     : outcome === "already"
       ? say(lang, "Yeh pehle se cancel hai.", "This was already cancelled.")
       : outcome === "not_allowed"

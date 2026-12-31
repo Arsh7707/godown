@@ -8,13 +8,15 @@
  */
 import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import type { Db } from "@/db/types";
-import { auditLog, companies, users, whatsappDrafts, whatsappGroups, whatsappOutbound } from "@/db/schema";
+import { auditLog, companies, items, users, whatsappDrafts, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import type { SessionUser } from "@/auth/login";
 import { emptyDraft } from "@/extraction/draft";
 import type { MatchResult } from "@/extraction/matcher";
 import type { DraftEntry, ExtractionResult } from "@/extraction/types";
 import { formFromDraft, payload } from "@/components/entry/form-state";
-import { buildShareWith, saveEntryWith, type SaveBody } from "@/entries/save-core";
+import { buildShareWith, ctxOf, saveEntryWith, type SaveBody } from "@/entries/save-core";
+import { recordStock } from "@/stock/service";
+import { unitLabel } from "@/lib/units";
 import { LedgerError } from "@/lib/errors";
 import type { InputMethod } from "@/ledger/service";
 import { todayIST } from "@/lib/dates";
@@ -76,7 +78,7 @@ export interface NewDraftsInput {
 }
 
 /** One draft per entry read. Safe to run again for the same event (retries). */
-export async function draftsFromReading(db: Db, input: NewDraftsInput, kind: "order" | "dispatch", result: Extract<ExtractionResult, { ok: true }>, kindConfidence: number) {
+export async function draftsFromReading(db: Db, input: NewDraftsInput, kind: "order" | "dispatch" | "stock", result: Extract<ExtractionResult, { ok: true }>, kindConfidence: number) {
   if (!result.entries.length) return [await flaggedDraft(db, input, "needs_review", "unclear", kind)];
   const rows = result.entries.map((entry, i) => ({
     ...base(input),
@@ -95,7 +97,7 @@ export async function draftsFromReading(db: Db, input: NewDraftsInput, kind: "or
 }
 
 /** A draft a person has to fill in: an unclear message, one that couldn't be read, or from a number not in the firm. */
-export async function flaggedDraft(db: Db, input: NewDraftsInput, flag: DraftFlag, kind: "order" | "dispatch" | "unclear" = "unclear", readAs: "order" | "dispatch" = "order", reason?: string) {
+export async function flaggedDraft(db: Db, input: NewDraftsInput, flag: DraftFlag, kind: "order" | "dispatch" | "unclear" = "unclear", readAs: "order" | "dispatch" | "stock" = "order", reason?: string) {
   const formKind = kind === "unclear" ? readAs : kind;
   const result: ExtractionResult = {
     ok: false,
@@ -161,7 +163,7 @@ export function bodyFromDraft(d: DraftRow): SaveBody | null {
   if (!r.ok || r.entries.length !== 1 || d.kind === "unclear") return null;
   const f = formFromDraft(r.entries[0].draft);
   return payload(
-    d.kind,
+    d.kind === "stock" ? "receipt" : d.kind,
     f,
     { entryCaptureId: draftEntryCaptureId(d.id), captureId: null, inputMethod: d.inputMethod, sourceAttachmentId: d.imageAttachmentId ?? d.audioAttachmentId, sourceText: d.sourceText },
     false,
@@ -198,7 +200,7 @@ export async function afterDraftSaved(
   db: Db,
   draft: DraftRow,
   approver: SessionUser,
-  saved: { body: SaveBody; entityId: string | null; via: "app" | "reply" | "auto" },
+  saved: { body: SaveBody; entityId: string | null; via: "app" | "reply" | "auto"; stock?: StockLine[] },
 ): Promise<boolean> {
   const edited = saved.via === "app" && wasEdited(draft, saved.body);
   const now = new Date();
@@ -219,6 +221,10 @@ export async function afterDraftSaved(
   if (draft.kind === "dispatch" && saved.entityId) await onDispatchApproved(db, { companyId: approver.companyId, dispatchId: saved.entityId, draftId: draft.id });
 
   const [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.id, draft.groupId));
+  if (group?.status === "active" && draft.kind === "stock" && saved.stock?.length) {
+    const text = texts.stockIn(group.language, saved.body.date, await stockLineNames(db, approver.companyId, approver.stockId, saved.stock));
+    await queueOutbound(db, { companyId: draft.companyId, groupId: draft.groupId, causeKey: `approval:${draft.id}`, text, replyTo: draft.waMessageId });
+  }
   if (group?.status === "active" && (draft.kind === "order" || draft.kind === "dispatch")) {
     const share = await buildShareWith(db, { ...approver, language: group.language }, draft.kind, saved.body);
     const text = texts.confirmed(group.language, draft.kind, { ...saved.body, partyName: share.partyName, lines: share.lines });
@@ -275,6 +281,11 @@ export async function approveInChat(db: Db, approver: SessionUser, drafts: Draft
       continue;
     }
     try {
+      if (d.kind === "stock") {
+        const r = await saveStockIn(db, approver, body);
+        if (await afterDraftSaved(db, d, approver, { body, entityId: r.batchId, via, stock: r.lines })) saved++;
+        continue;
+      }
       const { result } = await saveEntryWith(db, approver, d.kind as "order" | "dispatch", body, { channel: "whatsapp" });
       const entityId = "orderId" in result ? result.orderId : "dispatchId" in result ? result.dispatchId : null;
       if (await afterDraftSaved(db, d, approver, { body, entityId, via })) saved++;
@@ -358,4 +369,30 @@ export async function draftFor(db: Db, companyId: string, draftId: string) {
   if (!/^[0-9a-f-]{36}$/.test(draftId)) return null;
   const [d] = await db.select().from(whatsappDrafts).where(and(eq(whatsappDrafts.id, draftId), eq(whatsappDrafts.companyId, companyId)));
   return d ?? null;
+}
+
+// ---------------------------------------------------------------- goods in
+
+export type StockLine = { itemId: string; unit: string | null; change: number; after: number };
+
+/** Goods in from a WhatsApp draft, through the stock service the app's goods-in screen uses. */
+export async function saveStockIn(db: Db, approver: SessionUser, body: SaveBody) {
+  return recordStock(db, ctxOf(approver), {
+    captureId: body.entryCaptureId,
+    kind: "receipt",
+    date: body.date,
+    lines: body.lines.map((l) => ({ itemId: l.itemId, quantity: String(l.quantity), unit: l.unit ?? null })),
+    reason: body.notes ?? null,
+    channel: "whatsapp",
+    inputMethod: body.inputMethod,
+    sourceAttachmentId: body.sourceAttachmentId ?? null,
+    sourceText: body.sourceText ?? null,
+  });
+}
+
+async function stockLineNames(db: Db, companyId: string, stockId: string | undefined, lines: StockLine[]) {
+  const ids = [...new Set(lines.map((l) => l.itemId))];
+  const its = await db.select({ id: items.id, name: items.name, unit: items.unit }).from(items).where(and(eq(items.companyId, stockId ?? companyId), inArray(items.id, ids)));
+  const by = new Map(its.map((i) => [i.id, i]));
+  return lines.map((l) => ({ itemName: by.get(l.itemId)?.name ?? "?", unit: unitLabel(l.unit, by.get(l.itemId)?.unit ?? ""), change: l.change, after: l.after }));
 }

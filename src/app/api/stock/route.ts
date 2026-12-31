@@ -9,6 +9,8 @@ import { fail, json, withUser, readJson } from "@/lib/api";
 import { unitLabel } from "@/lib/units";
 import { afterLearn, afterStaffAction, afterStockChange } from "@/notify/hooks";
 import { picksFrom } from "@/masters/learn";
+import { afterAppSave, draftOfSave } from "@/whatsapp/runtime";
+import type { SaveBody } from "@/entries/save-core";
 
 interface Body {
   entryCaptureId?: string;
@@ -44,6 +46,9 @@ export async function POST(req: Request) {
       countedAt: b.countedAt ?? null,
       sentAt: b.sentAt ?? null,
     });
+    // Goods in from a WhatsApp draft (Inbox → Review): marked saved, and the one confirmation posted.
+    const draft = b.kind === "receipt" && !r.duplicate ? await draftOfSave(user, b.entryCaptureId) : null;
+    if (draft?.kind === "stock") await afterAppSave(user, draft, b as unknown as SaveBody, r.batchId, r.lines);
     if (b.captureId) {
       await db
         .update(captures)

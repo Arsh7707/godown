@@ -47,6 +47,7 @@ export class FakeTranscriber implements Transcriber {
 const QUESTION = /\b(pending|baaki|baki|bacha|bakaya|kitna|kitne|how much)\b|बाकी|कितना|बचा/i;
 const DISPATCH = /\b(bhej diya|bhej di|bheja|gaya|gya|chala gaya|dispatch(ed)?|sent|challan|bilty|lr)\b|भेज दिया|गया|भेजा/i;
 const ORDER = /\b(bhejna|bhejo|bhej do|order|chahiye|chaiye|likh lo|likho)\b|भेजना|भेजो|चाहिए|ऑर्डर/i;
+const STOCK_IN = /\b(maal aaya|maal aya|aa gaye|aa gya|aa gaya|aaye|aaya|received|stock in|goods in)\b|आया|आ गए|आ गया/i;
 const QTY = /\d/;
 
 export class FakeClassifier implements Classifier {
@@ -60,6 +61,7 @@ export class FakeClassifier implements Classifier {
       return { kind: "pending_question", confidence: 0.9, party: p, item: p ? null : (item?.[1] ?? null) };
     }
     if (!QTY.test(text)) return { kind: input.image ? "unclear" : "chatter", confidence: 0.8, party: null, item: null };
+    if (STOCK_IN.test(text)) return { kind: "stock_in", confidence: 0.9, party: null, item: null };
     if (DISPATCH.test(text)) return { kind: "dispatch", confidence: 0.9, party: null, item: null };
     if (ORDER.test(text) || input.image) return { kind: "order", confidence: 0.9, party: null, item: null };
     return { kind: "unclear", confidence: 0.4, party: null, item: null };
