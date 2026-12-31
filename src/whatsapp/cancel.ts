@@ -8,7 +8,7 @@
  * staff only their own entry, the same day). Nothing changes before that
  * "ok". A wrong quantity is fixed by cancelling and posting it again.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { whatsappDrafts, whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { ctxOf } from "@/entries/save-core";
@@ -32,14 +32,17 @@ export function asksToCancel(text: string | null | undefined): boolean {
   return CANCEL_WORDS.test(t);
 }
 
-/** The approved entry a quoted message stands for: its ✅ confirmation, or the message it was read from. */
-export async function savedEntryQuoted(db: Db, companyId: string, quoted: string): Promise<DraftRow | null> {
-  const [conf] = await db
+/**
+ * The approved entry a quoted message stands for: its ✅ confirmation, or the
+ * message it was read from. "several" when it stands for more than one (two
+ * confirmations sent as one, or a message read as two entries): never guessed.
+ */
+export async function savedEntryQuoted(db: Db, companyId: string, quoted: string): Promise<DraftRow | "several" | null> {
+  const confs = await db
     .select({ causeKey: whatsappOutbound.causeKey })
     .from(whatsappOutbound)
-    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, quoted), sql`${whatsappOutbound.causeKey} like 'approval:%'`))
-    .limit(1);
-  const byId = conf ? conf.causeKey.slice("approval:".length) : null;
+    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, quoted), sql`${whatsappOutbound.causeKey} like 'approval:%'`));
+  const ids = confs.map((c) => c.causeKey.slice("approval:".length));
   const rows = await db
     .select()
     .from(whatsappDrafts)
@@ -47,21 +50,34 @@ export async function savedEntryQuoted(db: Db, companyId: string, quoted: string
       and(
         eq(whatsappDrafts.companyId, companyId),
         sql`${whatsappDrafts.state} in ('approved', 'edited')`,
-        byId ? eq(whatsappDrafts.id, byId) : waIdMatches(whatsappDrafts.waMessageId, quoted),
+        ids.length ? inArray(whatsappDrafts.id, ids) : waIdMatches(whatsappDrafts.waMessageId, quoted),
       ),
     );
-  // One message read as several entries: only a single one can be named this way.
-  return rows.length === 1 && rows[0].entityId ? rows[0] : null;
+  if (rows.length > 1) return "several";
+  return rows[0]?.entityId ? rows[0] : null;
 }
 
-export const cancelAskText = (lang: "hi" | "en", d: DraftRow) => {
+export const whichToCancelText = (lang: "hi" | "en") =>
+  say(lang, "Is message mein ek se zyada entry hain. Jo cancel karni hai, use app se cancel karein.", "This message holds more than one entry. Cancel the one you mean in the app.");
+
+export const cancelNotYetText = (lang: "hi" | "en") =>
+  say(lang, "Abhi cancel nahi hua. Cancel karne ke liye us sawaal pe *ok* reply karein.", "Not cancelled yet. Reply *ok* to the question to cancel it.");
+
+/** `details`: the lines of the entry's own confirmation, so it is plain which one is meant. */
+export const cancelAskText = (lang: "hi" | "en", d: DraftRow, details = "") => {
   const kind = d.kind === "dispatch" ? "dispatch" : d.kind === "stock" ? say(lang, "maal entry", "goods-in entry") : "order";
-  return say(lang, `❌ Yeh ${kind} cancel karein?\nIs message pe *ok* reply karo.`, `❌ Cancel this ${kind}?\nReply *ok* to this message.`);
+  const what = details ? `\n${details}` : "";
+  return say(lang, `❌ Yeh ${kind} cancel karein?${what}\nIs message pe *ok* reply karo.`, `❌ Cancel this ${kind}?${what}\nReply *ok* to this message.`);
 };
 
 /** Ask before cancelling: the one question, quoting the confirmation or message replied to. */
 export async function askToCancel(db: Db, group: Group, d: DraftRow, eventId: string, replyTo: string) {
-  await queueOutbound(db, { companyId: group.companyId, groupId: group.id, causeKey: `event:${eventId}`, text: cancelAskText(group.language, d), replyTo, meta: { cancelDraft: d.id } });
+  const [conf] = await db
+    .select({ text: whatsappOutbound.text })
+    .from(whatsappOutbound)
+    .where(and(eq(whatsappOutbound.companyId, group.companyId), eq(whatsappOutbound.causeKey, `approval:${d.id}`)));
+  const details = conf?.text.split("\n").slice(1).join("\n");
+  await queueOutbound(db, { companyId: group.companyId, groupId: group.id, causeKey: `event:${eventId}`, text: cancelAskText(group.language, d, details), replyTo, meta: { cancelDraft: d.id } });
 }
 
 /** The entry a quoted "cancel this?" question was about. */
@@ -69,7 +85,7 @@ export async function cancelAsked(db: Db, companyId: string, quoted: string): Pr
   const [row] = await db
     .select({ id: sql<string | null>`${whatsappOutbound.meta}->>'cancelDraft'` })
     .from(whatsappOutbound)
-    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, quoted)))
+    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, quoted), sql`${whatsappOutbound.meta}->>'cancelDraft' is not null`))
     .limit(1);
   return row?.id ?? null;
 }
