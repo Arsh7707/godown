@@ -177,6 +177,10 @@ describe("a firm's existing group through Periskope", () => {
     await processDue(deps);
     return { id, ...r };
   }
+  async function receive(body: unknown) {
+    await ingestWebhook(db, body, (b) => parsePeriskope(b, BOT));
+    await processDue(deps);
+  }
   const outcome = async (waMessageId: string) => (await db.select().from(s.whatsappEvents).where(eq(s.whatsappEvents.waMessageId, waMessageId)))[0]?.outcome;
 
   beforeEach(async () => {
@@ -239,6 +243,23 @@ describe("a firm's existing group through Periskope", () => {
     await post({ group: GROUP, from: STAFF, text: "ok", replyTo: ask.id });
     expect(meta.sent.at(-1)!.text).toMatch(/^Only an owner/);
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
+  });
+
+  it("a 👍 on the read-back approves it, like replying ok; other emojis and a stranger's 👍 do nothing", async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    const react = (from: string, emoji: string, n: number) =>
+      receive({ event_type: "reaction.created", org_id: "org", data: { reaction_id: `true_${GROUP}_R${n}_${from.slice(1)}@c.us`, message_id: readBack.id, chat_id: GROUP, sender_id: `${from.slice(1)}@c.us`, org_phone: `${BOT.slice(1)}@c.us`, reaction: emoji, id: { fromMe: false } } });
+    await react(OWNER, "😂", 1);
+    await react("+919899999999", "👍", 2);
+    expect((await db.select().from(s.whatsappDrafts))[0].state).toBe("pending");
+    await react(OWNER, "👍", 3);
+    // Periskope sending it twice changes nothing.
+    await react(OWNER, "👍", 3);
+    const [d] = await db.select().from(s.whatsappDrafts);
+    expect(d).toMatchObject({ state: "approved", decidedVia: "reply" });
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
+    expect(meta.sent.filter((m) => m.text.startsWith("✅"))).toEqual([expect.objectContaining({ replyTo: order.id })]);
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {
