@@ -62,7 +62,11 @@ export function agentDeps(): AgentDeps {
 export function processSoon(ids?: string[]) {
   after(async () => {
     try {
-      await processDue(agentDeps(), ids ? { ids } : {});
+      const deps = agentDeps();
+      if (ids) await processDue(deps, { ids });
+      // Then anything whose retry is due (a photo that failed a minute ago),
+      // so a retry never waits for the daily sweep while the chat is active.
+      await processDue(deps, { limit: 10 });
     } catch (e) {
       console.error("[whatsapp] processing failed", e);
     }
@@ -104,7 +108,8 @@ export async function receiveWebhook(raw: string, signature: string | null, opts
   const r = await ingestWebhook(db, body);
   // The simulator waits for the reading, so the next fixture message (a reply) finds its draft.
   if (r.newEventIds.length && opts.inline) await processDue(agentDeps(), { ids: r.newEventIds });
-  else if (r.newEventIds.length) processSoon(r.newEventIds);
+  // Every delivery (even a status or a duplicate) also picks up retries that are due.
+  else processSoon(r.newEventIds.length ? r.newEventIds : undefined);
   return Response.json({ ok: true, events: r.events, duplicates: r.duplicates });
 }
 
@@ -138,6 +143,6 @@ export async function receivePeriskope(raw: string, signature: string | null, op
   }
   const r = await ingestWebhook(db, body, (b) => parsePeriskope(b));
   if (r.newEventIds.length && opts.inline) await processDue(agentDeps(), { ids: r.newEventIds });
-  else if (r.newEventIds.length) processSoon(r.newEventIds);
+  else processSoon(r.newEventIds.length ? r.newEventIds : undefined);
   return Response.json({ ok: true, events: r.events, duplicates: r.duplicates });
 }
