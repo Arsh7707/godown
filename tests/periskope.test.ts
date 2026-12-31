@@ -142,8 +142,17 @@ describe("private chats Godown won't read", () => {
     expect(redactPrivateChat(own, () => false).redacted).toBe(false);
     const member = periskopeBody({ group: "", from: STAFF, text: "kitna pending hai" }).body;
     expect(redactPrivateChat(member, (p) => p === STAFF).redacted).toBe(false);
-    const ack = { event_type: "message.ack.updated", data: { message_id: "m", chat_id: "919899999999@c.us", ack: 3 } };
-    expect(redactPrivateChat(ack, () => false).redacted).toBe(false);
+  });
+
+  it("a delivery update carries the whole message: a private one loses its words too, and still counts as delivered", () => {
+    const ack = { event_type: "message.ack.updated", data: { message_id: "m", chat_id: "919899999999@c.us", from_me: false, ack: 3, body: "personal stuff", media: { path: "https://x/y.jpg" } } };
+    const r = redactPrivateChat(ack, () => false);
+    expect(JSON.stringify(r.body)).not.toMatch(/personal stuff|https:\/\/x/);
+    expect(parsePeriskope(r.body, BOT)[0]).toMatchObject({ type: "status", waMessageId: "m", payload: { status: { status: "read" } } });
+    // The bot's own messages, and reactions (a group's may not name the chat), are left as they are.
+    const ours = { event_type: "message.ack.updated", data: { ...ack.data, from_me: true } };
+    expect(redactPrivateChat(ours, () => false).redacted).toBe(false);
+    expect(redactPrivateChat({ event_type: "reaction.created", data: { reaction: "👍", message_id: "m" } }, () => false).redacted).toBe(false);
   });
 });
 
