@@ -338,7 +338,8 @@ describe("messages into drafts", () => {
     classifier = { classify: async (i) => (calls++, new FakeClassifier().classify(i)) };
     await post({ group: GROUP, from: "+919999999999", text: "kitna pending hai Sharma ka?" });
     expect(calls).toBe(0);
-    expect(meta.sent).toHaveLength(0);
+    // Only the one question to the owners about this person; nothing from the books.
+    expect(meta.sent.map((m) => m.text)).toEqual([expect.stringMatching(/^👋 New member: \*\+91 99999 99999\*/)]);
     expect(await drafts()).toMatchObject([{ flag: "unknown_sender", senderUserId: null }]);
   });
 });
@@ -592,8 +593,9 @@ describe("tenant isolation", () => {
     expect(ours[0].result).toMatchObject({ entries: [{ draft: { party: { id: co.gupta.id } } }] });
     expect((await inboxDrafts(db, other.company.id)).pending.every((d) => d.companyId === other.company.id)).toBe(true);
     expect(await db.select().from(s.orders)).toHaveLength(0);
-    expect(meta.sent.map((m) => m.group)).toEqual(["other-group@g.us"]);
-    expect(meta.sent[0].text).toBe("*Gupta Traders*: nothing pending");
+    // In our group the other firm's owner is a new face (asked about once); in theirs, answered from their books.
+    expect(meta.sent.map((m) => [m.group, m.text.slice(0, 2)])).toEqual([[GROUP, "👋"], ["other-group@g.us", "*G"]]);
+    expect(meta.sent[1].text).toBe("*Gupta Traders*: nothing pending");
   });
 });
 
@@ -861,7 +863,7 @@ describe("@Godown: talking to the agent", () => {
 
   it("strangers are never answered, tagged or not", async () => {
     await post({ group: GROUP, from: "+919999999999", text: "@Godown Gupta ka kitna pending hai?" });
-    expect(meta.sent).toHaveLength(0);
+    expect(meta.sent.filter((m) => !m.text.startsWith("👋"))).toHaveLength(0);
   });
 
   it("only its own firm: the books and the chat never hold another firm's data", async () => {

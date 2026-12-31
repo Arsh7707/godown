@@ -36,10 +36,13 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[], 
   const all = await db.select().from(whatsappOutbound).where(where).orderBy(asc(whatsappOutbound.createdAt));
   const queued = all.filter((q) => !q.attempts || q.updatedAt.getTime() + SEND_BACKOFF_MS[Math.min(q.attempts, SEND_BACKOFF_MS.length) - 1] <= now.getTime());
   const byGroup = new Map<string, typeof queued>();
-  for (const q of queued) byGroup.set(q.groupId, [...(byGroup.get(q.groupId) ?? []), q]);
+  // A question that expects its own reply goes out alone: joined to others, a reply couldn't say which it answers.
+  const batchKey = (q: (typeof queued)[number]) => ((q.meta as { memberAsk?: string } | null)?.memberAsk ? `${q.groupId}:${q.id}` : q.groupId);
+  for (const q of queued) byGroup.set(batchKey(q), [...(byGroup.get(batchKey(q)) ?? []), q]);
 
   let sent = 0;
-  for (const [groupId, due] of byGroup) {
+  for (const due of byGroup.values()) {
+    const groupId = due[0].groupId;
     const [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.id, groupId));
     if (!group?.waGroupId || group.status !== "active") {
       await db.update(whatsappOutbound).set({ state: "failed", error: "group not active", updatedAt: now }).where(inArray(whatsappOutbound.id, due.map((r) => r.id)));
