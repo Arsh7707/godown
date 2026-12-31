@@ -22,6 +22,8 @@ export interface MetaApi {
   /** Live: the group id arrives later in a group_lifecycle_update webhook (matched on requestId). */
   createGroup(subject: string, description?: string): Promise<{ requestId: string | null; waGroupId: string | null; inviteLink: string | null }>;
   inviteLink(waGroupId: string): Promise<string>;
+  /** A chat's messages since a time, newest first, in the provider's own shape (Periskope only; Meta can't). */
+  recentMessages?(waGroupId: string, since: Date, limit: number): Promise<unknown[]>;
 }
 
 export class MetaError extends Error {

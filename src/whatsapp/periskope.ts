@@ -182,6 +182,24 @@ export class PeriskopeApi implements MetaApi {
     return json;
   }
 
+  async recentMessages(chatId: string, since: Date, limit: number): Promise<unknown[]> {
+    const f = this.cfg.fetch ?? fetch;
+    const q = new URLSearchParams({ limit: String(Math.min(Math.max(limit, 1), 2000)), start_time: since.toISOString() });
+    let res: Response;
+    try {
+      res = await f(`${this.cfg.baseUrl ?? "https://api.periskope.app"}/v1/chats/${encodeURIComponent(chatId)}/messages?${q}`, {
+        headers: { authorization: `Bearer ${this.cfg.apiKey}`, "x-phone": this.cfg.phone.replace(/\D/g, "") },
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      throw new MetaError(`network: ${(e as Error).message}`, null, true);
+    }
+    const json = obj(await res.json().catch(() => ({})));
+    if (!res.ok) throw new MetaError(`Periskope HTTP ${res.status} ${str(json.message) ?? ""}`.trim(), res.status, res.status >= 500 || res.status === 429);
+    const list = json.messages ?? obj(json.data).messages ?? json.data;
+    return Array.isArray(list) ? list : [];
+  }
+
   async downloadMedia(url: string) {
     if (!/^https:\/\//.test(url)) throw new MetaError("media has no link", null, false);
     const f = this.cfg.fetch ?? fetch;
