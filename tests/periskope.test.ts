@@ -317,6 +317,15 @@ describe("a firm's existing group through Periskope", () => {
     expect(history).toHaveLength(3);
     const drafts = await db.select().from(s.whatsappDrafts);
     expect(drafts.filter((d) => history.some((h) => h.id === d.eventId))).toEqual([]);
+    // Its webhook arriving after the import listed it is still read, once.
+    const late = old("Gupta Traders ko D-4012 3 pcs bhejna hai", STAFF, 0);
+    const ancient = old("Gupta Traders ko D-4012 1 pcs", STAFF, 24 * 30);
+    expect(await importHistory(db, { ...meta, recentMessages: async () => [late, ancient] } as never, g)).toBe(1);
+    const deliver = () => receive({ event_type: "message.created", data: late });
+    await deliver();
+    await deliver();
+    const after = await db.select().from(s.whatsappDrafts);
+    expect(after).toHaveLength(drafts.length + 1);
     const chat = await chatHistory(db, g, new Date(Date.now() + 60_000));
     const texts = chat.map((l) => l.text);
     expect(texts.indexOf("Gupta Traders ko D-4012 9 pcs bhejna hai")).toBeLessThan(texts.indexOf("Sharma ka maal kal jayega"));
