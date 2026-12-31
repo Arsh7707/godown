@@ -35,6 +35,7 @@ import { agentMessage, chatHistory, firmBooks, mentionsAgent, withoutMention, ty
 import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, linkOwnMessage, queueOutbound } from "./outbound";
+import { waIdMatches } from "./ids";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
 
@@ -215,7 +216,8 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
   // The agent's own message coming back (Periskope): nothing to read; its real id is kept so replies to it are found.
   const own = ev.payload as { fromMe?: boolean; uniqueId?: string | null };
   if (own.fromMe) {
-    const linked = ev.waMessageId && own.uniqueId ? await linkOwnMessage(deps.db, own.uniqueId, ev.waMessageId) : 0;
+    const text = readMessage(ev.payload as Record<string, unknown>).text;
+    const linked = ev.waMessageId ? await linkOwnMessage(deps.db, { waMessageId: ev.waMessageId, uniqueId: own.uniqueId, waGroupId: ev.waGroupId, text }) : 0;
     return { outcome: linked ? "own_message:linked" : "own_message" };
   }
   if (!ev.waGroupId && deps.directTest && ev.senderPhone) ev = await asDirectChat(deps.db, ev);
@@ -473,7 +475,7 @@ async function whichPartyAsked(db: Db, companyId: string, waMessageId: string) {
   const [q] = await db
     .select({ meta: whatsappOutbound.meta })
     .from(whatsappOutbound)
-    .where(and(eq(whatsappOutbound.companyId, companyId), eq(whatsappOutbound.waMessageId, waMessageId)));
+    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, waMessageId)));
   const c = (q?.meta as { candidates?: { id: string; name: string }[] } | null)?.candidates;
   return c?.length ? c : null;
 }

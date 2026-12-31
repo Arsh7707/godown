@@ -3,10 +3,11 @@
  * at most one message per cause (the unique cause key), and everything
  * queued for a group when it is sent goes out as one message.
  */
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { MetaError, directPhone, type MetaApi } from "./meta";
+import { waIdMatches } from "./ids";
 
 export const MAX_SEND_ATTEMPTS = 5;
 /** WhatsApp's text limit is 4096; stay well under. */
@@ -48,7 +49,8 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
       const now = new Date();
       await db
         .update(whatsappOutbound)
-        .set({ state: "sent", waMessageId: messageId, sentAt: now, updatedAt: now, attempts: sql`${whatsappOutbound.attempts} + 1`, error: null })
+        // The bot's echoed copy may have come back first and set the id replies quote: keep that one.
+        .set({ state: "sent", waMessageId: sql`coalesce(${whatsappOutbound.waMessageId}, ${messageId})`, sentAt: now, updatedAt: now, attempts: sql`${whatsappOutbound.attempts} + 1`, error: null })
         .where(inArray(whatsappOutbound.id, ids));
       sent++;
     } catch (e) {
@@ -66,15 +68,55 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
   return { sent };
 }
 
+type SentRow = { id: string; waMessageId: string | null; text: string };
+
 /**
- * Periskope sometimes answers a send with only its own provisional id; the
- * bot's copy of the message then arrives through the webhook with both ids.
- * The real one replaces the provisional one, so a reply quoting it is found.
+ * The one send whose text is `text`, or nothing when more than one could be
+ * it: the same read-back can go out twice, and giving an older one the new id
+ * would let one "ok" save both. An id already written the full way
+ * (true_/false_) is a real one, so that row is never given another. Rows that
+ * went out joined as one message share an id (or have none yet).
  */
-export async function linkOwnMessage(db: Db, uniqueId: string, waMessageId: string) {
-  if (uniqueId === waMessageId) return 0;
-  const rows = await db.update(whatsappOutbound).set({ waMessageId, updatedAt: new Date() }).where(eq(whatsappOutbound.waMessageId, uniqueId)).returning({ id: whatsappOutbound.id });
-  return rows.length;
+function sendWithText<T extends SentRow>(rows: T[], text: string): T[] {
+  const open = rows.filter((r) => !/^(true|false)_/.test(r.waMessageId ?? ""));
+  const sends = new Map<string, T[]>();
+  for (const r of open) sends.set(r.waMessageId ?? "", [...(sends.get(r.waMessageId ?? "") ?? []), r]);
+  let matches = [...sends.values()].filter((batch) => batch.map((r) => r.text).join("\n\n").slice(0, MAX_TEXT).trim() === text);
+  if (!matches.length) matches = open.filter((r) => r.text.trim() === text).map((r) => [r]);
+  return matches.length === 1 ? matches[0] : [];
+}
+
+/**
+ * The bot's own message, as it comes back through Periskope's webhook. Its
+ * id there is written the way members' replies will quote it, so it becomes
+ * the id kept for that message. Found by Periskope's unique id (or the id
+ * the send returned); failing that, by the same text sent in that chat in
+ * the last 15 minutes. Returns how many were updated.
+ */
+export async function linkOwnMessage(db: Db, own: { waMessageId: string; uniqueId?: string | null; waGroupId?: string | null; text?: string | null }) {
+  const { waMessageId } = own;
+  const keys = [own.uniqueId, waMessageId].filter((k): k is string => !!k);
+  const byId = await db
+    .select({ id: whatsappOutbound.id, waMessageId: whatsappOutbound.waMessageId })
+    .from(whatsappOutbound)
+    .where(or(...keys.map((k) => waIdMatches(whatsappOutbound.waMessageId, k))));
+  let rows = byId;
+  if (!rows.length && own.waGroupId && own.text?.trim()) {
+    const [group] = await db.select({ id: whatsappGroups.id }).from(whatsappGroups).where(eq(whatsappGroups.waGroupId, own.waGroupId));
+    if (group) {
+      const since = new Date(Date.now() - 15 * 60_000);
+      const recent = await db
+        .select({ id: whatsappOutbound.id, waMessageId: whatsappOutbound.waMessageId, text: whatsappOutbound.text })
+        .from(whatsappOutbound)
+        .where(and(eq(whatsappOutbound.groupId, group.id), inArray(whatsappOutbound.state, ["queued", "sent", "delivered", "read"]), gte(whatsappOutbound.updatedAt, since)))
+        .orderBy(asc(whatsappOutbound.createdAt));
+      rows = sendWithText(recent, own.text.trim());
+    }
+  }
+  const toChange = rows.filter((r) => r.waMessageId !== waMessageId).map((r) => r.id);
+  if (!toChange.length) return 0;
+  await db.update(whatsappOutbound).set({ waMessageId, updatedAt: new Date() }).where(inArray(whatsappOutbound.id, toChange));
+  return toChange.length;
 }
 
 const RANK = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4, merged: 0 } as const;
@@ -87,7 +129,7 @@ const RANK = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4, merged: 0 }
 export async function applyStatus(db: Db, waMessageId: string, status: string, error?: string | null) {
   const next = status === "sent" || status === "delivered" || status === "read" || status === "failed" ? status : null;
   if (!next) return 0;
-  const rows = await db.select({ id: whatsappOutbound.id, state: whatsappOutbound.state }).from(whatsappOutbound).where(eq(whatsappOutbound.waMessageId, waMessageId));
+  const rows = await db.select({ id: whatsappOutbound.id, state: whatsappOutbound.state }).from(whatsappOutbound).where(waIdMatches(whatsappOutbound.waMessageId, waMessageId));
   let n = 0;
   for (const r of rows) {
     const better = next === "failed" ? r.state === "sent" || r.state === "queued" : RANK[next] > RANK[r.state] || r.state === "failed";

@@ -86,9 +86,12 @@ export async function adminOverview(db: Db, opts: { since?: Date } = {}) {
 }
 
 function brief(e: typeof whatsappEvents.$inferSelect) {
-  const m = (e.payload as { message?: { type?: string; text?: { body?: string } } }).message;
+  const m = (e.payload as { message?: { type?: string; text?: { body?: string }; context?: { id?: string } } }).message;
   return {
     id: e.id,
+    // The WhatsApp ids, so a reply that found nothing can be compared with what it quoted.
+    waMessageId: e.waMessageId,
+    replyTo: m?.context?.id ?? null,
     type: e.type,
     state: e.state,
     outcome: e.outcome,

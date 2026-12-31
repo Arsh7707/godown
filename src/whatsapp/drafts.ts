@@ -22,6 +22,7 @@ import { loadCatalog } from "@/extraction/catalog";
 import { queueOutbound } from "./outbound";
 import { texts } from "./texts";
 import { planFor, settleDraft, type Plan } from "./readback";
+import { waIdMatches } from "./ids";
 
 export type DraftRow = typeof whatsappDrafts.$inferSelect;
 export type DraftFlag = "needs_review" | "needs_manual" | "unknown_sender";
@@ -241,7 +242,7 @@ export async function draftsQuoted(db: Db, companyId: string, quoted: string): P
         and(
           eq(whatsappDrafts.companyId, companyId),
           eq(whatsappDrafts.state, "pending"),
-          ids.waMessageId ? eq(whatsappDrafts.waMessageId, ids.waMessageId) : inArray(whatsappDrafts.id, ids.draftIds!),
+          ids.waMessageId ? waIdMatches(whatsappDrafts.waMessageId, ids.waMessageId) : inArray(whatsappDrafts.id, ids.draftIds!),
         ),
       )
       .orderBy(whatsappDrafts.createdAt, whatsappDrafts.entryIndex);
@@ -250,7 +251,7 @@ export async function draftsQuoted(db: Db, companyId: string, quoted: string): P
   const said = await db
     .select({ meta: whatsappOutbound.meta })
     .from(whatsappOutbound)
-    .where(and(eq(whatsappOutbound.companyId, companyId), eq(whatsappOutbound.waMessageId, quoted)));
+    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, quoted)));
   const ids = said.flatMap((r) => (r.meta as { drafts?: string[] } | null)?.drafts ?? []).filter((x) => /^[0-9a-f-]{36}$/.test(x));
   return ids.length ? pending({ draftIds: ids }) : [];
 }

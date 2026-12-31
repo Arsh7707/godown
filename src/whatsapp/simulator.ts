@@ -98,11 +98,13 @@ export interface PeriskopeSimMessage extends Partial<SimMessage> {
 export function periskopeBody(m: PeriskopeSimMessage) {
   const from = m.from.replace(/\D/g, "");
   const chatId = m.group || `${from}@c.us`;
-  const id = m.id ?? `true_${chatId}_${randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase()}_${from}@c.us`;
+  // Written like WhatsApp Web: <fromMe>_<chat>_<core>, plus _<sender> in a group.
+  const core = randomUUID().replace(/-/g, "").slice(0, 20).toUpperCase();
+  const id = m.id ?? `${m.fromMe ? "true" : "false"}_${chatId}_${core}${m.group ? `_${from}@c.us` : ""}`;
   const file = m.image ?? m.audio;
   const data: Record<string, unknown> = {
     message_id: id,
-    unique_id: m.uniqueId ?? randomUUID(),
+    unique_id: m.uniqueId ?? (m.id ? randomUUID() : core),
     chat_id: chatId,
     from_me: !!m.fromMe,
     ...(m.hiddenSender ? { author: `${from}@lid` } : { sender_phone: `${from}@c.us`, author: `${from}@c.us` }),
