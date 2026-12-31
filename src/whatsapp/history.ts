@@ -28,6 +28,8 @@ export async function importHistory(db: Db, meta: MetaApi, group: Group, now = n
   const rows = messages
     .flatMap((m) => parsePeriskope({ event_type: "message.created", data: m }))
     .filter((e) => e.type === "message" && e.waGroupId === group.waGroupId)
+    // The 7 days are held here too, whatever the provider returns.
+    .filter((e) => !(Date.parse(String((e.payload as { message?: { timestamp?: string } }).message?.timestamp ?? "")) < since.getTime()))
     .map((e) => {
       const at = Date.parse(String((e.payload as { message?: { timestamp?: string } }).message?.timestamp ?? ""));
       return {

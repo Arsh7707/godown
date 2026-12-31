@@ -150,11 +150,12 @@ export async function agentHealth(db: Db, now = new Date()) {
     .from(whatsappOutbound)
     .where(and(eq(whatsappOutbound.state, "queued"), lt(whatsappOutbound.createdAt, tenMinAgo)));
   const [failed] = await db
-    .select({ n: sql<number>`count(*)::int`, last: sql<string | null>`max(${whatsappOutbound.error})` })
+    .select({ n: sql<number>`count(*)::int` })
     .from(whatsappOutbound)
     .where(and(eq(whatsappOutbound.state, "failed"), gte(whatsappOutbound.updatedAt, hourAgo)));
   const problems: string[] = [];
   if (stuck.n > 0) problems.push(`${stuck.n} replies waiting more than 10 minutes to go out`);
-  if (failed.n >= 3) problems.push(`${failed.n} replies failed in the last hour (e.g. ${failed.last ?? "no error text"})`);
+  // No error text: these lines go into a public repository's issue. The admin page has it.
+  if (failed.n >= 3) problems.push(`${failed.n} replies failed in the last hour`);
   return { healthy: problems.length === 0, problems, stuckSends: stuck.n, failedLastHour: failed.n };
 }

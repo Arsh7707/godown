@@ -37,6 +37,8 @@ for (const role of ["owner", "staff", "viewer"] as const) {
             // Keep the iPhone checks, then audit the same DOM at the smallest phone width.
             if (allowed && role !== "viewer" && browserName === "chromium") {
               await page.setViewportSize({ width: 360, height: 740 });
+              // Let fonts load and the page re-lay out at the new width (the A4 bill rescales itself) before measuring.
+              await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
               for (const p of await audit(page)) report.push(`${path}: ${p.rule}: ${p.what}`);
               await page.setViewportSize(viewport);
             }

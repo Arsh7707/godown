@@ -691,8 +691,24 @@ describe("never losing a message", () => {
     meta.failNext = 1;
     await post({ group: GROUP, from: STAFF, text: "kitna pending hai Sharma ka?" });
     expect(meta.sent).toHaveLength(0);
+    // Not at once (another delivery arriving must not use up the tries), but a minute later.
+    await processDue(deps);
+    expect(meta.sent).toHaveLength(0);
+    deps.now = () => new Date(Date.now() + 61_000);
     await processDue(deps);
     expect(meta.sent).toHaveLength(1);
+  });
+
+  it("a run that starts while a reply is still being sent doesn't send it again", async () => {
+    await createOrder(db, co.staff, { captureId: "o1", channel: "app", inputMethod: "form", partyId: co.sharma.id, orderDate: "2026-10-01", lines: [{ itemId: co.d4012.id, quantity: 20 }] });
+    const send = meta.sendGroupText.bind(meta);
+    let calls = 0;
+    meta.sendGroupText = async (...a) => {
+      if (++calls === 1) await processDue(deps);
+      return send(...a);
+    };
+    await post({ group: GROUP, from: STAFF, text: "kitna pending hai Sharma ka?" });
+    expect(calls).toBe(1);
   });
 });
 
