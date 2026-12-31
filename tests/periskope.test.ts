@@ -13,6 +13,8 @@ import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@
 import { getPending } from "@/ledger/service";
 import { READBACK_MARK } from "@/whatsapp/readback";
 
+import { linkOwnMessage } from "@/whatsapp/outbound";
+
 vi.mock("server-only", () => ({}));
 
 const GROUP = "120363111111111111@g.us";
@@ -222,6 +224,28 @@ describe("a firm's existing group through Periskope", () => {
     await processDue(deps);
     const [rb] = await db.select().from(s.whatsappOutbound).where(eq(s.whatsappOutbound.waMessageId, realId));
     expect(rb.state).toBe("read");
+  });
+
+  it("the same text sent twice: the copy coming back never re-keys the earlier one, and does nothing when it can't tell", async () => {
+    const [group] = await db.select().from(s.whatsappGroups);
+    const row = (causeKey: string, waMessageId: string | null) => ({ companyId: co.company.id, groupId: group.id, causeKey, text: "same words", waMessageId, state: waMessageId ? ("sent" as const) : ("queued" as const) });
+    const ids = async () => (await db.select().from(s.whatsappOutbound).orderBy(s.whatsappOutbound.causeKey)).map((r) => r.waMessageId);
+    const echo = (id: string) => linkOwnMessage(db, { waMessageId: id, uniqueId: "nobody-knows-this", waGroupId: GROUP, text: "same words" });
+
+    await db.insert(s.whatsappOutbound).values([row("a", `true_${GROUP}_FIRSTSEND1`), row("b", null)]);
+    expect(await echo(`true_${GROUP}_SECONDSEND`)).toBe(1);
+    expect(await ids()).toEqual([`true_${GROUP}_FIRSTSEND1`, `true_${GROUP}_SECONDSEND`]);
+
+    await db.delete(s.whatsappOutbound);
+    await db.insert(s.whatsappOutbound).values([row("a", "unquotable-1"), row("b", "unquotable-2")]);
+    expect(await echo(`true_${GROUP}_WHICHONE01`)).toBe(0);
+    expect(await ids()).toEqual(["unquotable-1", "unquotable-2"]);
+  });
+
+  it("messages sent joined as one all get the id of the copy that comes back", async () => {
+    const [group] = await db.select().from(s.whatsappGroups);
+    await db.insert(s.whatsappOutbound).values(["first", "second"].map((text) => ({ companyId: co.company.id, groupId: group.id, causeKey: text, text, waMessageId: "send-result", state: "sent" as const })));
+    expect(await linkOwnMessage(db, { waMessageId: `true_${GROUP}_JOINEDSEND`, waGroupId: GROUP, text: "first\n\nsecond" })).toBe(2);
   });
 
   it("a plain ok that quotes nothing still approves nothing", async () => {
