@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
 import { freshDb, makeCompany } from "./helpers";
@@ -217,6 +217,54 @@ describe("a firm's existing group through Periskope", () => {
     const pending = await getPending(db, co.owner, { partyId: co.gupta.id });
     expect(pending.byParty[0].balance).toBe(500);
     expect(meta.sent.filter((m) => !m.text.startsWith(READBACK_MARK))).toEqual([{ to: GROUP, text: expect.stringMatching(/^✅ \*Order saved\*/), replyTo: order.id, id: expect.any(String) }]);
+  });
+
+  it("a saved order is cancelled from the chat: \"cancel karo\" to its confirmation, then ok", async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: readBack.id });
+    const confirmation = meta.sent.find((m) => m.text.startsWith("✅"))!;
+    // Asked first: nothing changes yet.
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: confirmation.id });
+    const ask = meta.sent.find((m) => m.text.startsWith("❌"))!;
+    expect(ask.text).toMatch(/^❌ Cancel this order\?\nParty: \*Gupta Traders\*\n• D-4012 — 5 pcs[\s\S]*Reply \*ok\* to this message\.$/);
+    // "cancel karo" to the question is not yet the "ok": said plainly, not silently kept.
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: ask.id });
+    expect(meta.sent.at(-1)!.text).toMatch(/^Not cancelled yet/);
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
+    // A stray "ok" that isn't a reply to the question cancels nothing.
+    await post({ group: GROUP, from: OWNER, text: "ok" });
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0]?.balance).toBe(500);
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: ask.id });
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0]?.balance ?? 0).toBe(0);
+    expect(meta.sent.at(-1)!.text).toBe("✅ Order cancelled.");
+    // Again: already cancelled, said plainly.
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: ask.id });
+    expect(meta.sent.at(-1)!.text).toBe("This was already cancelled.");
+    void order;
+  });
+
+  it("a message holding two confirmations is never guessed at: nothing is asked or cancelled", async () => {
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 7 pcs bhejna hai" });
+    for (const rb of meta.sent.filter((m) => m.text.startsWith(READBACK_MARK))) await post({ group: GROUP, from: OWNER, text: "ok", replyTo: rb.id });
+    // As when both confirmations go out in one message.
+    await db.update(s.whatsappOutbound).set({ waMessageId: "joined-confirmation" }).where(like(s.whatsappOutbound.causeKey, "approval:%"));
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: "joined-confirmation" });
+    expect(meta.sent.at(-1)!.text).toMatch(/more than one entry/);
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(1200);
+  });
+
+  it("staff can't cancel someone else's saved order from the chat", async () => {
+    await post({ group: GROUP, from: OWNER, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: readBack.id });
+    const confirmation = meta.sent.find((m) => m.text.startsWith("✅"))!;
+    await post({ group: GROUP, from: STAFF, text: "galat tha", replyTo: confirmation.id });
+    const ask = meta.sent.find((m) => m.text.startsWith("❌"))!;
+    await post({ group: GROUP, from: STAFF, text: "ok", replyTo: ask.id });
+    expect(meta.sent.at(-1)!.text).toMatch(/^Only an owner/);
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {

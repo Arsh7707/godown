@@ -36,6 +36,7 @@ import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, linkOwnMessage, queueOutbound } from "./outbound";
 import { waIdMatches } from "./ids";
+import { askToCancel, asksToCancel, cancelAsked, cancelDoneText, cancelSaved, savedEntryQuoted, cancelNotYetText, whichToCancelText } from "./cancel";
 import { answerMemberAsk, askAboutNewMember, memberAddedText, memberExistsText, memberAsked, parseMemberAnswer } from "./members";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
@@ -279,6 +280,35 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
         await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text, replyTo: msg.id });
       }
       return { ...routed, outcome: r.outcome };
+    }
+    // "ok" to the agent's "cancel this?" question: cancelled through the ledger.
+    const toCancel = await cancelAsked(deps.db, group.companyId, msg.replyTo);
+    if (toCancel) {
+      const d = parseDecision(msg.text);
+      if (d?.action === "approve") {
+        const [row] = await deps.db.select({ kind: whatsappDrafts.kind }).from(whatsappDrafts).where(eq(whatsappDrafts.id, toCancel));
+        const outcome = await cancelSaved(deps.db, sender.id, toCancel, "Cancelled from WhatsApp");
+        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: cancelDoneText(group.language, outcome, row?.kind ?? "order"), replyTo: msg.id });
+        return { ...routed, outcome: `cancel:${outcome}` };
+      }
+      if (d?.action === "reject") {
+        // "cancel karo" reads as a "no": say the entry is still there, so it isn't taken as cancelled.
+        if (/cancel|कैंसल|रद्द/i.test(msg.text ?? "") && !/\b(mat|nahi|nahin|no|don'?t)\b|मत|नहीं/i.test(msg.text ?? ""))
+          await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: cancelNotYetText(group.language), replyTo: msg.id });
+        return { ...routed, outcome: "cancel:kept" };
+      }
+    }
+    // "cancel karo" / "galat tha" to a saved entry's confirmation (or its message): asked once, nothing changes yet.
+    if (asksToCancel(msg.text)) {
+      const saved = await savedEntryQuoted(deps.db, group.companyId, msg.replyTo);
+      if (saved === "several") {
+        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: whichToCancelText(group.language), replyTo: msg.id });
+        return { ...routed, outcome: "cancel:several" };
+      }
+      if (saved) {
+        await askToCancel(deps.db, group, saved, ev.id, msg.id);
+        return { ...routed, outcome: "cancel:asked" };
+      }
     }
     const decision = parseDecision(msg.text);
     if (decision) {

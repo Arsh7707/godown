@@ -37,7 +37,10 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[], 
   const queued = all.filter((q) => !q.attempts || q.updatedAt.getTime() + SEND_BACKOFF_MS[Math.min(q.attempts, SEND_BACKOFF_MS.length) - 1] <= now.getTime());
   const byGroup = new Map<string, typeof queued>();
   // A question that expects its own reply goes out alone: joined to others, a reply couldn't say which it answers.
-  const batchKey = (q: (typeof queued)[number]) => ((q.meta as { memberAsk?: string } | null)?.memberAsk ? `${q.groupId}:${q.id}` : q.groupId);
+  const batchKey = (q: (typeof queued)[number]) => {
+    const meta = q.meta as { memberAsk?: string; cancelDraft?: string } | null;
+    return meta?.memberAsk || meta?.cancelDraft ? `${q.groupId}:${q.id}` : q.groupId;
+  };
   for (const q of queued) byGroup.set(batchKey(q), [...(byGroup.get(batchKey(q)) ?? []), q]);
 
   let sent = 0;
