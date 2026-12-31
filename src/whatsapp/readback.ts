@@ -25,6 +25,7 @@ import { normalizeName } from "@/lib/normalize";
 import { canonicalUnit, PACKING_UNITS } from "@/lib/units";
 import type { Lang } from "@/i18n/messages";
 import type { DraftRow } from "./drafts";
+import { say } from "./texts";
 
 /** Starts every read-back, so it is told apart from confirmations and answers. */
 export const READBACK_MARK = "📝";
@@ -156,41 +157,40 @@ export async function settleDraft(db: Db, user: SessionUser, d: DraftRow, plan: 
 const fmtQty = (q: string) => q.replace(/\.0+$/, "");
 
 function lineText(l: PlanLine, lang: Lang) {
-  const name = l.item ? `${l.item.name}${l.item.id ? "" : lang === "hi" ? " (नया माल)" : " (new item)"}` : lang === "hi" ? "(माल का नाम?)" : "(item name?)";
-  const q = l.quantity ? `${fmtQty(l.quantity)} ${l.unit ?? ""}`.trim() : lang === "hi" ? "(कितना?)" : "(how many?)";
-  return `• ${name} ${q}`;
+  const name = l.item ? l.item.name : say(lang, "_item ka naam?_", "_item name?_");
+  const q = l.quantity ? `${fmtQty(l.quantity)} ${l.unit ?? ""}`.trim() : say(lang, "_kitna?_", "_how many?_");
+  const isNew = l.item && !l.item.id ? ` _(${say(lang, "naya item", "new item")})_` : "";
+  return `• ${name} — ${q}${isNew}`;
 }
 
 const BLOCKER_TEXT: Record<Blocker, { hi: string; en: string }> = {
-  party: { hi: "पार्टी का नाम", en: "the party's name" },
-  item: { hi: "माल का नाम", en: "an item's name" },
-  qty: { hi: "कितना", en: "how many" },
-  unit: { hi: "इकाई (पीस/मीटर)", en: "the unit (pcs/meter)" },
-  date: { hi: "तारीख", en: "the date" },
-  lines: { hi: "कौन सा माल", en: "which items" },
-  unclear: { hi: "पूरी बात", en: "the message" },
+  party: { hi: "party ka naam", en: "the party's name" },
+  item: { hi: "item ka naam", en: "an item's name" },
+  qty: { hi: "kitna", en: "how many" },
+  unit: { hi: "unit (pcs/meter)", en: "the unit (pcs/meter)" },
+  date: { hi: "date", en: "the date" },
+  lines: { hi: "kaunsa maal", en: "which items" },
+  unclear: { hi: "poori baat", en: "the message" },
 };
 
 /** The one message after a reading: what will be saved, and how to say yes or fix it. */
 export function readBackText(plans: Plan[], lang: Lang): string {
   const parts = plans.map((p) => {
-    const what = p.kind === "dispatch" ? (lang === "hi" ? "माल गया" : "Sent") : lang === "hi" ? "ऑर्डर" : "Order";
-    const party = p.party ? `${p.party.name}${p.party.id ? "" : lang === "hi" ? " (नई पार्टी)" : " (new party)"}` : lang === "hi" ? "(पार्टी?)" : "(party?)";
-    return [`${what}: ${party}`, ...p.lines.map((l) => lineText(l, lang))].join("\n");
+    const what = p.kind === "dispatch" ? say(lang, "Dispatch", "Dispatch") : say(lang, "Naya order", "New order");
+    const party = p.party ? `*${p.party.name}*${p.party.id ? "" : ` _(${say(lang, "nayi party", "new party")})_`}` : say(lang, "_party?_", "_party?_");
+    return [`*${what}*`, `Party: ${party}`, ...p.lines.map((l) => lineText(l, lang))].join("\n");
   });
   const missing = [...new Set(plans.flatMap((p) => p.blockers))];
   const ask = missing.length
-    ? lang === "hi"
-      ? `समझ नहीं आया: ${missing.map((b) => BLOCKER_TEXT[b].hi).join(", ")}। इस मैसेज पर जवाब देकर सही लिखें।`
-      : `Not clear: ${missing.map((b) => BLOCKER_TEXT[b].en).join(", ")}. Reply to this message with the right details.`
-    : lang === "hi"
-      ? "सही है तो इस मैसेज पर \"ok\" लिखें। गलत हो तो सही बात लिखकर जवाब दें।"
-      : "Reply \"ok\" to this message to save it, or reply with what's wrong.";
-  return `${READBACK_MARK} ${parts.join("\n\n")}\n${ask}`;
+    ? say(
+        lang,
+        `Samajh nahi aaya: ${missing.map((b) => BLOCKER_TEXT[b].hi).join(", ")}.\nIs message pe sahi detail reply karo.`,
+        `Not clear: ${missing.map((b) => BLOCKER_TEXT[b].en).join(", ")}.\nReply to this message with the right details.`,
+      )
+    : say(lang, "Sahi hai? Is message pe *ok* reply karo.\nGalat hai? Sahi detail reply karo.", "Correct? Reply *ok* to this message.\nWrong? Reply with the right details.");
+  return `${READBACK_MARK} ${parts.join("\n\n")}\n\n${ask}`;
 }
 
 /** An unclear message from a member: said once, so they know nothing was saved. */
 export const unclearText = (lang: Lang) =>
-  lang === "hi"
-    ? `${READBACK_MARK} यह मैसेज समझ नहीं आया। पार्टी, माल और कितना, साफ़ लिखकर दोबारा भेजें।`
-    : `${READBACK_MARK} I couldn't read this. Please send it again with the party, the items and how many.`;
+  `${READBACK_MARK} ${say(lang, "Yeh message samajh nahi aaya.\nParty, item aur kitna, saaf likh ke dobara bhejo.", "I couldn't read this.\nPlease send it again with the party, the items and how many.")}`;

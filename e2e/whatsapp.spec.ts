@@ -61,7 +61,7 @@ test("a dispatch approved by the owner's reply is saved and confirmed with the b
   chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
   const confirmations = chat.filter((m) => m.agent && m.replyTo === sentId && m.text.startsWith("✅"));
   expect(confirmations).toHaveLength(1);
-  expect(confirmations[0].text).toMatch(/^✅ माल भेजा · .+\nपार्टी: Gupta Traders\n\n• Probe Cloth — 4 pcs$/);
+  expect(confirmations[0].text).toMatch(/^✅ \*Dispatch save ho gaya\* · .+\nParty: \*Gupta Traders\*\n• Probe Cloth — 4 pcs$/);
 });
 
 test("a new party is approved from the chat alone: ok to the agent's read-back creates it and saves", async ({ page, seed }) => {

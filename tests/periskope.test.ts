@@ -175,7 +175,7 @@ describe("a firm's existing group through Periskope", () => {
     expect(d).toMatchObject({ state: "approved", decidedVia: "reply" });
     const pending = await getPending(db, co.owner, { partyId: co.gupta.id });
     expect(pending.byParty[0].balance).toBe(500);
-    expect(meta.sent.filter((m) => !m.text.startsWith(READBACK_MARK))).toEqual([{ to: GROUP, text: expect.stringMatching(/^✅ Order/), replyTo: order.id, id: expect.any(String) }]);
+    expect(meta.sent.filter((m) => !m.text.startsWith(READBACK_MARK))).toEqual([{ to: GROUP, text: expect.stringMatching(/^✅ \*Order saved\*/), replyTo: order.id, id: expect.any(String) }]);
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {
