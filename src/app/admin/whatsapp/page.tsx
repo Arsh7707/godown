@@ -12,7 +12,7 @@ export default async function AdminWhatsAppPage() {
   return (
     <>
       <AppHeader companyName={user.companyName} userName={user.name} back="/" title="WhatsApp agent" />
-      <AdminWhatsApp mode={whatsappMode()} />
+      <AdminWhatsApp mode={whatsappMode()} currentFirm={user.companyId} />
     </>
   );
 }

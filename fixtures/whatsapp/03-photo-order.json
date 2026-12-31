@@ -1,1 +1,1 @@
-{"title": "Photo of a paper slip", "expect": "The photo is kept; a draft for Sharma Textiles with the slip's two lines.", "messages": [{"from": "{owner}", "image": "slip-order.jpg", "caption": "@Godown"}]}
+{"title": "Photo of a paper slip", "expect": "The photo, tagged in its caption, is kept; the agent replies with the slip's two lines for Sharma Textiles.", "messages": [{"from": "{owner}", "image": "slip-order.jpg", "caption": "@Godown"}]}

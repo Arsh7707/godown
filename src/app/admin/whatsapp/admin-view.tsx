@@ -20,7 +20,17 @@ const when = (s: string) => new Date(s).toLocaleString("en-IN", { timeZone: "Asi
 const card = "space-y-2 rounded-card bg-surface p-4 shadow-card";
 const h2 = "text-sm font-semibold uppercase tracking-wide text-ink-subtle";
 
-export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
+/** Who a simulated message is from: the firm's seeded roles, or a number that isn't a member. */
+const SENDERS = [
+  { value: "{owner}", label: "Owner" },
+  { value: "{staff}", label: "Staff" },
+  { value: "{supervisor}", label: "Supervisor" },
+  { value: "{viewer}", label: "Viewer" },
+  { value: "+919999999999", label: "Not a member (+91 99999 99999)" },
+];
+
+/** currentFirm: the admin's own firm, picked first in the simulator. */
+export function AdminWhatsApp({ mode, currentFirm }: { mode: "live" | "simulator"; currentFirm?: string }) {
   const [data, setData] = useState<Overview | null>(null);
   const [firm, setFirm] = useState("");
   const [chat, setChat] = useState<Chat>([]);
@@ -38,9 +48,9 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
     const r = await getJson<Overview>("/api/admin/whatsapp");
     if (r.ok) {
       setData(r);
-      setFirm((f) => f || r.firms[0]?.id || "");
+      setFirm((f) => f || r.firms.find((x) => x.id === currentFirm)?.id || r.firms[0]?.id || "");
     }
-  }, []);
+  }, [currentFirm]);
   const loadChat = useCallback(async (companyId: string) => {
     if (mode !== "simulator" || !companyId) return;
     const r = await getJson<{ chat: Chat; fixtures: Fixture[] }>(`/api/whatsapp/simulate?companyId=${companyId}${direct ? `&direct=${encodeURIComponent(from)}` : ""}`);
@@ -127,7 +137,7 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
               </option>
             ))}
           </select>
-          <input className={inputClass()} placeholder="Group id (to link an existing API group)" value={link.waGroupId} onChange={(e) => setLink({ ...link, waGroupId: e.target.value })} />
+          <input className={inputClass()} aria-label="Group id" placeholder="Group id (to link an existing API group)" value={link.waGroupId} onChange={(e) => setLink({ ...link, waGroupId: e.target.value })} />
           <Button size="md" variant="secondary" disabled={busy || !link.companyId || !link.waGroupId} onClick={() => act({ action: "link", ...link })}>
             Link
           </Button>
@@ -201,12 +211,12 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
           </div>
           <div className="flex flex-wrap gap-2 border-t border-line pt-3">
             <select className={inputClass()} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From">
-              {["{owner}", "{staff}", "{supervisor}", "{viewer}", "+919999999999"].map((p) => (
-                <option key={p}>{p}</option>
+              {SENDERS.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
               ))}
             </select>
-            <input className={inputClass()} placeholder="Type a message…" value={text} onChange={(e) => setText(e.target.value)} />
-            <input className={inputClass()} placeholder="Reply to message id (optional)" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} />
+            <input className={inputClass()} aria-label="Message" placeholder="Type a message…" value={text} onChange={(e) => setText(e.target.value)} />
+            <input className={inputClass()} aria-label="Reply to message id" placeholder="Reply to message id (optional)" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} />
             <Button size="md" disabled={busy || !text.trim()} onClick={() => simulate({ message: { from, text, replyTo } }).then(() => setText(""))}>
               Send
             </Button>

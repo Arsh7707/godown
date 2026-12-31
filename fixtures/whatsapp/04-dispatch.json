@@ -1,1 +1,1 @@
-{"title": "Dispatch", "expect": "A dispatch draft: Sharma Textiles, D-4012 10 pcs sent by Shree Roadways.", "messages": [{"from": "{staff}", "text": "@Godown Sharma ka maal gaya, D-4012 10 pcs, Shree Roadways se"}]}
+{"title": "Dispatch", "expect": "The agent replies with what it read: a dispatch to Sharma Textiles, D-4012 10 pcs sent by Shree Roadways.", "messages": [{"from": "{staff}", "text": "@Godown Sharma ka maal gaya, D-4012 10 pcs, Shree Roadways se"}]}

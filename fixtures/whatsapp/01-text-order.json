@@ -1,1 +1,1 @@
-{"title": "Hinglish text order", "expect": "A draft in the Inbox: Sharma Textiles, D-4012 20 pcs and Cotton Poplin 15 meter. Nothing said in the group.", "messages": [{"from": "{staff}", "text": "@Godown Sharma ko D-4012 20 pcs bhejna hai, Cotton Poplin 15 meter"}]}
+{"title": "Hinglish text order", "expect": "The agent replies with what it read: Sharma Textiles, D-4012 20 pcs and Cotton Poplin 15 meter. A draft waits for an owner's ok.", "messages": [{"from": "{staff}", "text": "@Godown Sharma ko D-4012 20 pcs bhejna hai, Cotton Poplin 15 meter"}]}
