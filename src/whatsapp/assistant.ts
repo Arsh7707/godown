@@ -11,6 +11,7 @@
  * Everything it is given belongs to the group's firm, so one firm's data
  * can never reach another firm's group.
  */
+import { notOwn } from "./history";
 import { z } from "zod";
 import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import type { Db } from "@/db/types";
@@ -71,7 +72,7 @@ export async function chatHistory(db: Db, group: typeof whatsappGroups.$inferSel
   const evs = await db
     .select({ payload: whatsappEvents.payload, phone: whatsappEvents.senderPhone, at: whatsappEvents.receivedAt })
     .from(whatsappEvents)
-    .where(and(eq(whatsappEvents.waGroupId, group.waGroupId), eq(whatsappEvents.type, "message"), lt(whatsappEvents.receivedAt, before)))
+    .where(and(eq(whatsappEvents.waGroupId, group.waGroupId), eq(whatsappEvents.type, "message"), lt(whatsappEvents.receivedAt, before), notOwn))
     .orderBy(desc(whatsappEvents.receivedAt))
     .limit(limit);
   const said = await db

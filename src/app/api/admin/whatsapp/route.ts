@@ -4,6 +4,7 @@ import { whatsappGroups } from "@/db/schema";
 import { fail, json, readJson, withUser } from "@/lib/api";
 import { adminOverview, firmsWithMembers, linkGroup } from "@/whatsapp/admin";
 import { processDue, retryEvent } from "@/whatsapp/process";
+import { importHistory } from "@/whatsapp/history";
 import { agentDeps, isPlatformAdmin } from "@/whatsapp/runtime";
 import { DIRECT_PREFIX, whatsappMode } from "@/whatsapp/meta";
 
@@ -37,7 +38,10 @@ export async function POST(req: Request) {
       case "link":
         if (typeof b.companyId !== "string" || typeof b.waGroupId !== "string") return fail("BAD_INPUT");
         try {
-          return json({ ok: true, group: await linkGroup(db, { companyId: b.companyId, waGroupId: b.waGroupId, language: b.language === "en" ? "en" : "hi" }) });
+          const group = await linkGroup(db, { companyId: b.companyId, waGroupId: b.waGroupId, language: b.language === "en" ? "en" : "hi" });
+          // The chat's last week, as context for the agent's answers (never read for orders).
+          const history = await importHistory(db, deps.meta, group).catch((e) => (console.error("whatsapp history", e), 0));
+          return json({ ok: true, group, history });
         } catch (e) {
           return fail("GROUP_TAKEN", 409, { message: (e as Error).message });
         }

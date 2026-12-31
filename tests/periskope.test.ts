@@ -12,6 +12,8 @@ import { periskopeBody, type PeriskopeSimMessage } from "@/whatsapp/simulator";
 import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@/whatsapp/fake-ai";
 import { getPending } from "@/ledger/service";
 import { READBACK_MARK } from "@/whatsapp/readback";
+import { importHistory } from "@/whatsapp/history";
+import { chatHistory } from "@/whatsapp/assistant";
 
 vi.mock("server-only", () => ({}));
 
@@ -260,6 +262,34 @@ describe("a firm's existing group through Periskope", () => {
     expect(d).toMatchObject({ state: "approved", decidedVia: "reply" });
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
     expect(meta.sent.filter((m) => m.text.startsWith("✅"))).toEqual([expect.objectContaining({ replyTo: order.id })]);
+  });
+
+  it("linking brings in the chat's last week as context only: never read, never answered, never duplicated", async () => {
+    const [g] = await db.select().from(s.whatsappGroups).where(eq(s.whatsappGroups.waGroupId, GROUP));
+    const old = (text: string, from: string, daysAgo: number, fromMe = false) => {
+      const { body } = periskopeBody({ group: GROUP, from, text, fromMe });
+      return { ...body.data, timestamp: new Date(Date.now() - daysAgo * 86_400_000).toISOString() };
+    };
+    const seen = await post({ group: GROUP, from: STAFF, text: "Sharma ka maal kal jayega" });
+    const before = meta.sent.length;
+    const list = [old("Gupta Traders ko D-4012 9 pcs bhejna hai", STAFF, 2), old("theek hai", OWNER, 1), old("📝 New order …", BOT, 1, true)];
+    const [seenData] = (await db.select().from(s.whatsappEvents).where(eq(s.whatsappEvents.waMessageId, seen.id))).map((e) => (e.payload as { raw: unknown }).raw);
+    const asked: unknown[] = [];
+    const lister = { ...meta, recentMessages: async (chat: string, since: Date, limit: number) => (asked.push({ chat, days: Math.round((Date.now() - since.getTime()) / 86_400_000), limit }), [...list, seenData]) };
+    expect(await importHistory(db, lister as never, g)).toBe(3);
+    expect(asked).toEqual([{ chat: GROUP, days: 7, limit: 200 }]);
+    // Again (linking twice) adds nothing.
+    expect(await importHistory(db, lister as never, g)).toBe(0);
+    await processDue(deps);
+    expect(meta.sent.length).toBe(before);
+    const history = await db.select().from(s.whatsappEvents).where(eq(s.whatsappEvents.outcome, "history"));
+    expect(history).toHaveLength(3);
+    const drafts = await db.select().from(s.whatsappDrafts);
+    expect(drafts.filter((d) => history.some((h) => h.id === d.eventId))).toEqual([]);
+    const chat = await chatHistory(db, g, new Date(Date.now() + 60_000));
+    const texts = chat.map((l) => l.text);
+    expect(texts.indexOf("Gupta Traders ko D-4012 9 pcs bhejna hai")).toBeLessThan(texts.indexOf("Sharma ka maal kal jayega"));
+    expect(texts.some((t) => t.startsWith("📝 New order …"))).toBe(false);
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {
