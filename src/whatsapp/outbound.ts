@@ -31,10 +31,13 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
   const where = groupIds ? and(eq(whatsappOutbound.state, "queued"), inArray(whatsappOutbound.groupId, groupIds.length ? groupIds : ["00000000-0000-0000-0000-000000000000"])) : eq(whatsappOutbound.state, "queued");
   const queued = await db.select().from(whatsappOutbound).where(where).orderBy(asc(whatsappOutbound.createdAt));
   const byGroup = new Map<string, typeof queued>();
-  for (const q of queued) byGroup.set(q.groupId, [...(byGroup.get(q.groupId) ?? []), q]);
+  // A question that expects its own reply goes out alone: joined to others, a reply couldn't say which it answers.
+  const batchKey = (q: (typeof queued)[number]) => ((q.meta as { memberAsk?: string } | null)?.memberAsk ? `${q.groupId}:${q.id}` : q.groupId);
+  for (const q of queued) byGroup.set(batchKey(q), [...(byGroup.get(batchKey(q)) ?? []), q]);
 
   let sent = 0;
-  for (const [groupId, rows] of byGroup) {
+  for (const rows of byGroup.values()) {
+    const groupId = rows[0].groupId;
     const [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.id, groupId));
     const ids = rows.map((r) => r.id);
     if (!group?.waGroupId || group.status !== "active") {

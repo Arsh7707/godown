@@ -13,6 +13,8 @@ import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@
 import { getPending } from "@/ledger/service";
 import { READBACK_MARK } from "@/whatsapp/readback";
 
+import { parseMemberAnswer } from "@/whatsapp/members";
+
 vi.mock("server-only", () => ({}));
 
 const GROUP = "120363111111111111@g.us";
@@ -281,6 +283,36 @@ describe("a firm's existing group through Periskope", () => {
       await post({ group: GROUP, from: OWNER, text: "nahi", replyTo: ask.id });
       expect(await db.select().from(s.users).where(eq(s.users.phone, NEW))).toHaveLength(0);
       expect(asks()).toHaveLength(1);
+    });
+
+    it("an \"ok\" they sent before having a role approves nothing once they get one", async () => {
+      await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+      const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+      await post({ group: GROUP, from: NEW, text: "ok", replyTo: readBack.id });
+      await post({ group: GROUP, from: OWNER, text: "supervisor", replyTo: asks()[0].id });
+      await processDue(deps);
+      expect((await db.select().from(s.whatsappDrafts).where(eq(s.whatsappDrafts.kind, "order")))[0].state).toBe("pending");
+      expect(await db.select().from(s.orders)).toHaveLength(0);
+    });
+
+    it("someone on the list already is never reported as added", async () => {
+      await post({ group: GROUP, from: NEW, text: "hello sab" });
+      const ask = asks()[0];
+      await post({ group: GROUP, from: OWNER, text: "staff Ramesh", replyTo: ask.id });
+      meta.sent = [];
+      await post({ group: GROUP, from: OWNER, text: "supervisor", replyTo: ask.id });
+      expect(meta.sent.map((m) => m.text)).toEqual([expect.stringContaining("already on a team list")]);
+      const [u] = await db.select().from(s.users).where(eq(s.users.phone, NEW));
+      expect(u.supervisor).toBe(false);
+    });
+
+    it("reads the owner's answer strictly", () => {
+      expect(parseMemberAnswer("add supervisor Ramesh")).toEqual({ role: "supervisor", name: "Ramesh" });
+      expect(parseMemberAnswer("haan supervisor")).toEqual({ role: "supervisor", name: null });
+      expect(parseMemberAnswer("staff bana do")).toEqual({ role: "staff", name: null });
+      expect(parseMemberAnswer("haan")).toEqual({ role: "staff", name: null });
+      expect(parseMemberAnswer("nahi")).toEqual({ role: "none" });
+      for (const unsure of ["staff nahi", "staff mat banao", "add nahi", "ok", "kal dekhte hain"]) expect(parseMemberAnswer(unsure)).toBeNull();
     });
   });
 

@@ -36,7 +36,7 @@ import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, linkOwnMessage, queueOutbound } from "./outbound";
 import { waIdMatches } from "./ids";
-import { answerMemberAsk, askAboutNewMember, memberAddedText, memberAsked, parseMemberAnswer } from "./members";
+import { answerMemberAsk, askAboutNewMember, memberAddedText, memberExistsText, memberAsked, parseMemberAnswer } from "./members";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
 
@@ -274,8 +274,10 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     if (askedPhone && answer) {
       if (sender.role !== "owner") return { ...routed, outcome: "member:not_owner" };
       const r = await answerMemberAsk(deps.db, group, sender.id, askedPhone, answer);
-      if (answer.role !== "none" && r.outcome !== "member:not_owner")
-        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: memberAddedText(group.language, askedPhone, answer.name, answer.role), replyTo: msg.id });
+      if (answer.role !== "none" && r.outcome !== "member:not_owner") {
+        const text = r.outcome === "member:exists" ? memberExistsText(group.language, askedPhone) : memberAddedText(group.language, askedPhone, answer.name, answer.role);
+        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text, replyTo: msg.id });
+      }
       return { ...routed, outcome: r.outcome };
     }
     const decision = parseDecision(msg.text);
