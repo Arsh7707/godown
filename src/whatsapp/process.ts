@@ -293,7 +293,7 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
       }
       if (d?.action === "reject") {
         // "cancel karo" reads as a "no": say the entry is still there, so it isn't taken as cancelled.
-        if (/cancel|कैंसल|रद्द/i.test(msg.text) && !/\b(mat|nahi|nahin|no|don'?t)\b|मत|नहीं/i.test(msg.text))
+        if (/cancel|कैंसल|रद्द/i.test(msg.text ?? "") && !/\b(mat|nahi|nahin|no|don'?t)\b|मत|नहीं/i.test(msg.text ?? ""))
           await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: cancelNotYetText(group.language), replyTo: msg.id });
         return { ...routed, outcome: "cancel:kept" };
       }
