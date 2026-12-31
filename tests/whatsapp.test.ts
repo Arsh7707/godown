@@ -27,7 +27,7 @@ import { READBACK_MARK } from "@/whatsapp/readback";
 vi.mock("server-only", () => ({}));
 
 function orderConfirmation(party: string, item: string, qty: string) {
-  return expect.stringMatching(new RegExp(`^✅ Order · [^\\n]+\\nParty: ${party}\\n\\n• ${item} — ${qty} \\(Pending: ${qty}\\)$`));
+  return expect.stringMatching(new RegExp(`^✅ \\*Order saved\\* · [^\\n]+\\nParty: \\*${party}\\*\\n• ${item} — ${qty} \\(pending: ${qty}\\)$`));
 }
 
 /** The simulator, recording what the agent says: read-backs ("📝 what I read, reply ok") apart from everything else. */
@@ -276,8 +276,8 @@ describe("messages into drafts", () => {
     expect(meta.sent).toHaveLength(0);
     expect(meta.readBacks).toHaveLength(1);
     expect(meta.readBacks[0].text).toContain("Sharma Textiles");
-    expect(meta.readBacks[0].text).toContain("D-4012 20 pcs");
-    expect(meta.readBacks[0].text).toContain('Reply "ok"');
+    expect(meta.readBacks[0].text).toContain("• D-4012 — 20 pcs");
+    expect(meta.readBacks[0].text).toContain("Reply *ok* to this message");
     expect(meta.readBacks[0].replyTo).toBe(d.waMessageId);
   });
 
@@ -376,7 +376,7 @@ describe("approving", () => {
       ["dispatch", "approved"],
     ]);
     expect(await db.select().from(s.dispatches)).toHaveLength(1);
-    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Gupta Traders", "Cotton Poplin", "30 meter"), expect.stringMatching(/^✅ Dispatch · .+\nParty: Gupta Traders\n\n• Cotton Poplin — 12 meter$/)]);
+    expect(meta.sent.map((m) => m.text)).toEqual([orderConfirmation("Gupta Traders", "Cotton Poplin", "30 meter"), expect.stringMatching(/^✅ \*Dispatch saved\* · .+\nParty: \*Gupta Traders\*\n• Cotton Poplin — 12 meter$/)]);
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(1800);
   });
 
@@ -404,7 +404,7 @@ describe("approving", () => {
 
   it("a new party is shown as new, and \"ok\" creates it and saves the order: no app needed", async () => {
     const order = await post({ group: GROUP, from: STAFF, text: "Verma Cloth ko D-4012 8 pcs bhejna hai" });
-    expect(meta.readBacks[0].text).toContain("Verma Cloth (new party)");
+    expect(meta.readBacks[0].text).toContain("Party: *Verma Cloth* _(new party)_");
     // "ok" to the agent's read-back works the same as "ok" to the order message.
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
     expect((await drafts())[0].state).toBe("approved");
@@ -419,7 +419,7 @@ describe("approving", () => {
 
   it("a new item is created with the unit said", async () => {
     await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko Silk Saree 4 pcs bhejna hai" });
-    expect(meta.readBacks[0].text).toContain("Silk Saree (new item) 4 pcs");
+    expect(meta.readBacks[0].text).toContain("• Silk Saree — 4 pcs _(new item)_");
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
     const [it] = await db.select().from(s.items).where(eq(s.items.name, "Silk Saree"));
     expect(it).toMatchObject({ unit: "pcs" });
@@ -435,7 +435,7 @@ describe("approving", () => {
       ["pending", false],
     ]);
     expect(meta.readBacks).toHaveLength(2);
-    expect(meta.readBacks[1].text).toContain("D-4012 6 pcs");
+    expect(meta.readBacks[1].text).toContain("• D-4012 — 6 pcs");
     expect(await db.select().from(s.orders)).toHaveLength(0);
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[1].id });
     expect((await drafts())[1].state).toBe("approved");
@@ -460,7 +460,7 @@ describe("approving", () => {
     expect(await db.select().from(s.orders)).toHaveLength(0);
     await post({ group: GROUP, from: OWNER, text: "3 pcs", replyTo: meta.readBacks[0].id });
     const last = meta.readBacks.at(-1)!;
-    expect(last.text).toContain("D-4012 3 pcs");
+    expect(last.text).toContain("• D-4012 — 3 pcs");
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: last.id });
     expect(await db.select().from(s.orders)).toHaveLength(1);
   });
@@ -524,9 +524,9 @@ describe("approving", () => {
       await ingestWebhook(db, messageBody({ group: GROUP, from: OWNER, text: "ok", replyTo: id, id: m }).body);
     await processDue(deps);
     expect(meta.sent).toHaveLength(1);
-    expect(meta.sent[0].text.match(/^✅ Order · /gm)).toHaveLength(2);
-    expect(meta.sent[0].text).toContain("Party: Gupta Traders\n\n• D-4012 — 1 pcs");
-    expect(meta.sent[0].text).toContain("Party: Sharma Textiles\n\n• D-4012 — 2 pcs");
+    expect(meta.sent[0].text.match(/^✅ \*Order saved\* · /gm)).toHaveLength(2);
+    expect(meta.sent[0].text).toContain("Party: *Gupta Traders*\n• D-4012 — 1 pcs");
+    expect(meta.sent[0].text).toContain("Party: *Sharma Textiles*\n• D-4012 — 2 pcs");
     expect(meta.sent[0].replyTo).toBeNull();
   });
 });
@@ -539,7 +539,7 @@ describe("pending questions", () => {
 
   it("answers from the ledger, quoting the question, once", async () => {
     const q = await post({ group: GROUP, from: STAFF, text: "kitna pending hai Sharma ka?" });
-    expect(meta.sent).toEqual([{ group: GROUP, text: "Sharma Textiles pending: D-4012 20 pcs", replyTo: q.id, id: expect.any(String) }]);
+    expect(meta.sent).toEqual([{ group: GROUP, text: "*Sharma Textiles* pending\n• D-4012 — 20 pcs", replyTo: q.id, id: expect.any(String) }]);
     await processDue(deps);
     expect(meta.sent).toHaveLength(1);
     expect(await drafts()).toHaveLength(0);
@@ -551,13 +551,24 @@ describe("pending questions", () => {
     await post({ group: GROUP, from: STAFF, text: "sharmaa ka kitna baaki?" });
     expect(meta.sent[0].text).toMatch(/^Which party\?\n1\. Sharma/);
     await post({ group: GROUP, from: STAFF, text: meta.sent[0].text.includes("1. Sharma Textiles") ? "1" : "2", replyTo: meta.sent[0].id });
-    expect(meta.sent[1].text).toBe("Sharma Textiles pending: D-4012 20 pcs");
+    expect(meta.sent[1].text).toBe("*Sharma Textiles* pending\n• D-4012 — 20 pcs");
   });
 
-  it("answers in Hindi in a Hindi group", async () => {
+  it("answers in Hinglish in a Hindi group", async () => {
     await db.update(s.whatsappGroups).set({ language: "hi" });
     await post({ group: GROUP, from: STAFF, text: "kitna pending hai Sharma ka?" });
-    expect(meta.sent[0].text).toBe("Sharma Textiles का बाकी: D-4012 20 pcs");
+    expect(meta.sent[0].text).toBe("*Sharma Textiles* ka baaki\n• D-4012 — 20 pcs");
+  });
+
+  it("a Hindi group gets Hinglish read-backs and confirmations, never Devanagari", async () => {
+    await db.update(s.whatsappGroups).set({ language: "hi" });
+    await post({ group: GROUP, from: STAFF, text: "Sharma Textiles ko D-4012 5 pcs bhejna hai" });
+    const rb = meta.readBacks[0];
+    expect(rb.text).toBe("📝 *Naya order*\nParty: *Sharma Textiles*\n• D-4012 — 5 pcs\n\nSahi hai? Is message pe *ok* reply karo.\nGalat hai? Sahi detail reply karo.");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: rb.id });
+    const confirmation = meta.sent.find((m) => m.text.startsWith("✅"));
+    expect(confirmation?.text).toMatch(/^✅ \*Order save ho gaya\* · [^\n]+\nParty: \*Sharma Textiles\*\n• D-4012 — 5 pcs \(baaki: 25 pcs\)$/);
+    for (const m of [...meta.readBacks, ...meta.sent]) expect(m.text).not.toMatch(/[\u0900-\u097F]/);
   });
 });
 
@@ -582,7 +593,7 @@ describe("tenant isolation", () => {
     expect((await inboxDrafts(db, other.company.id)).pending.every((d) => d.companyId === other.company.id)).toBe(true);
     expect(await db.select().from(s.orders)).toHaveLength(0);
     expect(meta.sent.map((m) => m.group)).toEqual(["other-group@g.us"]);
-    expect(meta.sent[0].text).toBe("Gupta Traders: nothing pending");
+    expect(meta.sent[0].text).toBe("*Gupta Traders*: nothing pending");
   });
 });
 
@@ -705,8 +716,8 @@ describe("one-to-one test mode (Meta's test number)", () => {
     deps.directTest = true;
     await createOrder(db, co.staff, { captureId: "o1", channel: "app", inputMethod: "form", partyId: co.sharma.id, orderDate: "2026-10-01", lines: [{ itemId: co.d4012.id, quantity: 20 }] });
     await post({ group: "", from: STAFF, text: "kitna pending hai Sharma ka?" });
-    // The chat speaks the member's app language (Hindi here).
-    expect(meta.direct.map((m) => [m.phone, m.text])).toEqual([[STAFF, "Sharma Textiles का बाकी: D-4012 20 pcs"]]);
+    // The chat speaks the member's app language (Hindi here, written as Hinglish).
+    expect(meta.direct.map((m) => [m.phone, m.text])).toEqual([[STAFF, "*Sharma Textiles* ka baaki\n• D-4012 — 20 pcs"]]);
   });
 
   it("a test chat can be moved to another firm of the same phone (a test firm), never to a stranger's firm", async () => {
