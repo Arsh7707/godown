@@ -276,6 +276,11 @@ describe("a firm's existing group through Periskope", () => {
     expect(d).toMatchObject({ state: "approved", decidedVia: "reply" });
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
     expect(meta.sent.filter((m) => m.text.startsWith("✅"))).toEqual([expect.objectContaining({ replyTo: order.id })]);
+    // A 👎 on the saved ✅ changes nothing and gets no answer.
+    const confirmation = meta.sent.find((m) => m.text.startsWith("✅"))!;
+    const said = meta.sent.length;
+    await receive({ event_type: "reaction.created", org_id: "org", data: { reaction_id: `true_${GROUP}_R9_x@c.us`, message_id: confirmation.id, chat_id: GROUP, sender_id: `${OWNER.slice(1)}@c.us`, reaction: "👎", id: { fromMe: false } } });
+    expect(meta.sent).toHaveLength(said);
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {
