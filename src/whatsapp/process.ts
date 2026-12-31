@@ -98,11 +98,11 @@ export async function processDue(deps: AgentDeps, opts: { ids?: string[]; limit?
     else summary.failed++;
     if (r.groupId) groups.add(r.groupId);
   }
-  summary.sent = (await flushOutbound(deps.db, deps.meta, [...groups])).sent;
+  summary.sent = (await flushOutbound(deps.db, deps.meta, [...groups], now)).sent;
   // Sends that failed in an earlier run (not this one: those wait for the next).
   const retrySends = await deps.db.select({ groupId: whatsappOutbound.groupId }).from(whatsappOutbound).where(eq(whatsappOutbound.state, "queued")).limit(20);
   const waiting = [...new Set(retrySends.map((r) => r.groupId))].filter((g) => !groups.has(g));
-  if (waiting.length) summary.sent += (await flushOutbound(deps.db, deps.meta, waiting)).sent;
+  if (waiting.length) summary.sent += (await flushOutbound(deps.db, deps.meta, waiting, now)).sent;
   summary.expired = await expireDrafts(deps.db, now);
   return summary;
 }

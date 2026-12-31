@@ -3,13 +3,15 @@
  * at most one message per cause (the unique cause key), and everything
  * queued for a group when it is sent goes out as one message.
  */
-import { and, asc, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/types";
 import { whatsappGroups, whatsappOutbound } from "@/db/schema";
 import { MetaError, directPhone, type MetaApi } from "./meta";
 import { waIdMatches } from "./ids";
 
 export const MAX_SEND_ATTEMPTS = 5;
+/** The wait before trying a send again, so a short outage doesn't use up every try at once. */
+const SEND_BACKOFF_MS = [60_000, 300_000, 1_800_000, 7_200_000];
 /** WhatsApp's text limit is 4096; stay well under. */
 const MAX_TEXT = 3500;
 
@@ -25,11 +27,14 @@ export async function queueOutbound(db: Db, m: { companyId: string; groupId: str
 /**
  * Send what is queued for these groups (all groups when omitted). Several
  * queued messages for one group are joined into one; a single one quotes the
- * message it answers.
+ * message it answers. Runs overlap (every webhook delivery starts one), so each
+ * message is claimed before it is sent: one claimed or failed a moment ago is
+ * left alone until its wait is over.
  */
-export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) {
+export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[], now = new Date()) {
   const where = groupIds ? and(eq(whatsappOutbound.state, "queued"), inArray(whatsappOutbound.groupId, groupIds.length ? groupIds : ["00000000-0000-0000-0000-000000000000"])) : eq(whatsappOutbound.state, "queued");
-  const queued = await db.select().from(whatsappOutbound).where(where).orderBy(asc(whatsappOutbound.createdAt));
+  const all = await db.select().from(whatsappOutbound).where(where).orderBy(asc(whatsappOutbound.createdAt));
+  const queued = all.filter((q) => !q.attempts || q.updatedAt.getTime() + SEND_BACKOFF_MS[Math.min(q.attempts, SEND_BACKOFF_MS.length) - 1] <= now.getTime());
   const byGroup = new Map<string, typeof queued>();
   // A question that expects its own reply goes out alone: joined to others, a reply couldn't say which it answers.
   const batchKey = (q: (typeof queued)[number]) => {
@@ -39,24 +44,35 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
   for (const q of queued) byGroup.set(batchKey(q), [...(byGroup.get(batchKey(q)) ?? []), q]);
 
   let sent = 0;
-  for (const rows of byGroup.values()) {
-    const groupId = rows[0].groupId;
+  for (const due of byGroup.values()) {
+    const groupId = due[0].groupId;
     const [group] = await db.select().from(whatsappGroups).where(eq(whatsappGroups.id, groupId));
-    const ids = rows.map((r) => r.id);
     if (!group?.waGroupId || group.status !== "active") {
-      await db.update(whatsappOutbound).set({ state: "failed", error: "group not active", updatedAt: new Date() }).where(inArray(whatsappOutbound.id, ids));
+      await db.update(whatsappOutbound).set({ state: "failed", error: "group not active", updatedAt: now }).where(inArray(whatsappOutbound.id, due.map((r) => r.id)));
       continue;
     }
+    // Only the run whose count of tries still matches gets the row.
+    const rows: typeof due = [];
+    for (const r of due) {
+      const [mine] = await db
+        .update(whatsappOutbound)
+        .set({ attempts: r.attempts + 1, updatedAt: now })
+        .where(and(eq(whatsappOutbound.id, r.id), eq(whatsappOutbound.state, "queued"), eq(whatsappOutbound.attempts, r.attempts)))
+        .returning({ id: whatsappOutbound.id });
+      if (mine) rows.push(r);
+    }
+    if (!rows.length) continue;
+    const ids = rows.map((r) => r.id);
     const text = rows.map((r) => r.text).join("\n\n").slice(0, MAX_TEXT);
     const replyTo = rows.length === 1 ? rows[0].replyTo : null;
     try {
       const phone = directPhone(group.waGroupId);
       const { messageId } = phone ? await meta.sendDirectText(phone, text, replyTo) : await meta.sendGroupText(group.waGroupId, text, replyTo);
-      const now = new Date();
+      const sentAt = new Date();
       await db
         .update(whatsappOutbound)
         // The bot's echoed copy may have come back first and set the id replies quote: keep that one.
-        .set({ state: "sent", waMessageId: sql`coalesce(${whatsappOutbound.waMessageId}, ${messageId})`, sentAt: now, updatedAt: now, attempts: sql`${whatsappOutbound.attempts} + 1`, error: null })
+        .set({ state: "sent", waMessageId: sql`coalesce(${whatsappOutbound.waMessageId}, ${messageId})`, sentAt, updatedAt: sentAt, error: null })
         .where(inArray(whatsappOutbound.id, ids));
       sent++;
     } catch (e) {
@@ -66,12 +82,30 @@ export async function flushOutbound(db: Db, meta: MetaApi, groupIds?: string[]) 
         const giveUp = !retry || r.attempts + 1 >= MAX_SEND_ATTEMPTS;
         await db
           .update(whatsappOutbound)
-          .set({ state: giveUp ? "failed" : "queued", error: msg.slice(0, 500), attempts: r.attempts + 1, updatedAt: new Date() })
+          .set({ state: giveUp ? "failed" : "queued", error: msg.slice(0, 500), updatedAt: now })
           .where(eq(whatsappOutbound.id, r.id));
       }
     }
   }
   return { sent };
+}
+
+type SentRow = { id: string; waMessageId: string | null; text: string };
+
+/**
+ * The one send whose text is `text`, or nothing when more than one could be
+ * it: the same read-back can go out twice, and giving an older one the new id
+ * would let one "ok" save both. An id already written the full way
+ * (true_/false_) is a real one, so that row is never given another. Rows that
+ * went out joined as one message share an id (or have none yet).
+ */
+function sendWithText<T extends SentRow>(rows: T[], text: string): T[] {
+  const open = rows.filter((r) => !/^(true|false)_/.test(r.waMessageId ?? ""));
+  const sends = new Map<string, T[]>();
+  for (const r of open) sends.set(r.waMessageId ?? "", [...(sends.get(r.waMessageId ?? "") ?? []), r]);
+  let matches = [...sends.values()].filter((batch) => batch.map((r) => r.text).join("\n\n").slice(0, MAX_TEXT).trim() === text);
+  if (!matches.length) matches = open.filter((r) => r.text.trim() === text).map((r) => [r]);
+  return matches.length === 1 ? matches[0] : [];
 }
 
 /**
@@ -97,11 +131,8 @@ export async function linkOwnMessage(db: Db, own: { waMessageId: string; uniqueI
         .select({ id: whatsappOutbound.id, waMessageId: whatsappOutbound.waMessageId, text: whatsappOutbound.text })
         .from(whatsappOutbound)
         .where(and(eq(whatsappOutbound.groupId, group.id), inArray(whatsappOutbound.state, ["queued", "sent", "delivered", "read"]), gte(whatsappOutbound.updatedAt, since)))
-        .orderBy(desc(whatsappOutbound.updatedAt));
-      // A combined send carries several rows' texts joined; match the whole text first, then any row it starts with.
-      const t = own.text.trim();
-      const exact = recent.filter((r) => r.text.trim() === t);
-      rows = exact.length ? exact : recent.filter((r) => t.startsWith(r.text.trim())).slice(0, 5);
+        .orderBy(asc(whatsappOutbound.createdAt));
+      rows = sendWithText(recent, own.text.trim());
     }
   }
   const toChange = rows.filter((r) => r.waMessageId !== waMessageId).map((r) => r.id);
