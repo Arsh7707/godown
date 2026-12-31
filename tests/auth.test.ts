@@ -9,15 +9,15 @@ import { freshDb, makeCompany } from "./helpers";
 
 describe("phone numbers", () => {
   it("normalises Indian and international numbers", () => {
-    expect(normalizePhone("9215622330")).toBe("+919215622330");
-    expect(normalizePhone("092156 22330")).toBe("+919215622330");
-    expect(normalizePhone("+91 92156-22330")).toBe("+919215622330");
-    expect(normalizePhone("919215622330")).toBe("+919215622330");
-    expect(normalizePhone("+1 437 210 4659")).toBe("+14372104659");
-    expect(normalizePhone("4372104659")).toBeNull(); // not Indian, no country code: ambiguous
+    expect(normalizePhone("9876543210")).toBe("+919876543210");
+    expect(normalizePhone("098765 43210")).toBe("+919876543210");
+    expect(normalizePhone("+91 98765-43210")).toBe("+919876543210");
+    expect(normalizePhone("919876543210")).toBe("+919876543210");
+    expect(normalizePhone("+1 416 555 0199")).toBe("+14165550199");
+    expect(normalizePhone("4165550199")).toBeNull(); // not Indian, no country code: ambiguous
     expect(normalizePhone("12345")).toBeNull();
-    expect(formatPhone("+919215622330")).toBe("+91 92156 22330");
-    expect(formatPhone("+14372104659")).toBe("+1 437-210-4659");
+    expect(formatPhone("+919876543210")).toBe("+91 98765 43210");
+    expect(formatPhone("+14165550199")).toBe("+1 416-555-0199");
   });
 });
 
