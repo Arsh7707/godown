@@ -128,9 +128,15 @@ describe("Periskope sending", () => {
 class RecordingMeta extends SimulatorMeta {
   sent: { to: string; text: string; replyTo: string | null; id: string }[] = [];
   queued = false;
+  /** The next read-back's id core, like a real WhatsApp one. */
+  core: string | null = null;
+  /** Every send answers with this id (one nobody's reply will quote). */
+  fixedId: string | null = null;
   private n = 0;
   async sendGroupText(to: string, text: string, replyTo?: string | null) {
-    const id = this.queued ? `unique-${++this.n}` : `true_${to}_BOT${++this.n}`;
+    const core = this.core;
+    this.core = null;
+    const id = this.fixedId ?? (this.queued ? `unique-${++this.n}` : core ? `true_${to}_${core}` : `true_${to}_BOT${++this.n}`);
     this.sent.push({ to, text, replyTo: replyTo ?? null, id });
     return { messageId: id };
   }
@@ -189,6 +195,40 @@ describe("a firm's existing group through Periskope", () => {
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: realId });
     const [d] = await db.select().from(s.whatsappDrafts);
     expect(d.state).toBe("approved");
+  });
+
+  it("a reply quoting the read-back in another form of its id still approves (true_/false_, sender suffix, bare core)", async () => {
+    meta.core = "3EB0C5A1F2D4B6E8A9C1";
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    expect(readBack.id).toBe(`true_${GROUP}_3EB0C5A1F2D4B6E8A9C1`);
+    // As a member's reply quotes it: seen from the other side, with the bot's number on the end.
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: `false_${GROUP}_3EB0C5A1F2D4B6E8A9C1_${BOT.replace(/\D/g, "")}@c.us` });
+    expect((await db.select().from(s.whatsappDrafts))[0]).toMatchObject({ state: "approved", decidedVia: "reply" });
+  });
+
+  it("when the send gives back an id nobody quotes, the bot's own copy coming back sets the right one", async () => {
+    meta.fixedId = "send-result-nobody-quotes";
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    const realId = `true_${GROUP}_9F8E7D6C5B4A39281706_${BOT.replace(/\D/g, "")}@c.us`;
+    // Periskope's copy: a different unique id, so only the text ties it to what was sent.
+    const echo = await post({ group: GROUP, from: BOT, text: readBack.text, fromMe: true, id: realId, uniqueId: "other-unique-id" });
+    expect(await outcome(echo.id)).toBe("own_message:linked");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: `false_${GROUP}_9F8E7D6C5B4A39281706_${BOT.replace(/\D/g, "")}@c.us` });
+    expect((await db.select().from(s.whatsappDrafts))[0].state).toBe("approved");
+    // Delivery updates written either way reach the same message.
+    await ingestWebhook(db, { event_type: "message.ack.updated", data: { message_id: "9F8E7D6C5B4A39281706", chat_id: GROUP, ack: 3 } }, (b) => parsePeriskope(b, BOT));
+    await processDue(deps);
+    const [rb] = await db.select().from(s.whatsappOutbound).where(eq(s.whatsappOutbound.waMessageId, realId));
+    expect(rb.state).toBe("read");
+  });
+
+  it("a plain ok that quotes nothing still approves nothing", async () => {
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: OWNER, text: "ok" });
+    expect((await db.select().from(s.whatsappDrafts))[0].state).toBe("pending");
+    expect(await db.select().from(s.orders)).toHaveLength(0);
   });
 
   it("a real @mention of the bot is talking to it: answered once, tag left out of the question", async () => {

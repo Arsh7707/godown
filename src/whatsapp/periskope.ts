@@ -188,7 +188,8 @@ export class PeriskopeApi implements MetaApi {
    */
   private async send(chatId: string, text: string, replyTo?: string | null) {
     const r = await this.call("/v1/message/send-sync", { chat_id: chatId, message: text, ...(replyTo ? { reply_to: replyTo } : {}) });
-    const id = str(obj(r.message).message_id) ?? str(r.unique_id);
+    const data = obj(r.data);
+    const id = str(obj(r.message).message_id) ?? str(r.message_id) ?? str(obj(data.message).message_id) ?? str(data.message_id) ?? str(r.unique_id) ?? str(data.unique_id);
     if (!id) throw new MetaError("send returned no message id", null, false);
     return { messageId: id };
   }

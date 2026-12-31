@@ -12,7 +12,7 @@ type Overview = {
   recent: (Ev & { drafts: { id: string; kind: string; state: string; flag: string | null; confidence: number | null }[] })[];
   firms: { id: string; name: string }[];
 };
-type Ev = { id: string; type: string; state: string; outcome: string | null; attempts: number; lastError: string | null; waGroupId: string | null; sender: string | null; messageType: string | null; text: string | null; at: string; firm: string | null };
+type Ev = { id: string; waMessageId: string | null; replyTo: string | null; type: string; state: string; outcome: string | null; attempts: number; lastError: string | null; waGroupId: string | null; sender: string | null; messageType: string | null; text: string | null; at: string; firm: string | null };
 type Chat = { at: string; from: string | null; id: string | null; replyTo: string | null; text: string; outcome: string | null; state: string; agent: boolean }[];
 type Fixture = { name: string; title: string; expect: string };
 
@@ -236,6 +236,12 @@ export function AdminWhatsApp({ mode }: { mode: "live" | "simulator" }) {
           <div key={e.id} className="border-t border-line pt-2">
             <b>{e.firm ?? "–"}</b> · {e.type} {e.messageType ?? ""} · {e.state} · {e.outcome ?? ""} · {when(e.at)}
             {e.text && <div className="text-ink-subtle">“{e.text}”</div>}
+            {(e.waMessageId || e.replyTo) && (
+              <div className="break-all font-mono text-[11px] text-ink-subtle">
+                {e.waMessageId ?? "–"}
+                {e.replyTo ? ` ↩ ${e.replyTo}` : ""}
+              </div>
+            )}
             {e.drafts.map((d) => (
               <div key={d.id} className="pl-3 text-ink-subtle">
                 draft: {d.kind} · {d.state} {d.flag ?? ""} · confidence {d.confidence ?? "–"}

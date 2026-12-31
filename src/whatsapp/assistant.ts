@@ -26,6 +26,7 @@ import { todayIST } from "@/lib/dates";
 import type { Lang } from "@/i18n/messages";
 import { readMessage } from "./webhook";
 import { READBACK_MARK } from "./readback";
+import { waIdMatches } from "./ids";
 
 // ---------------------------------------------------------------- being spoken to
 
@@ -52,7 +53,7 @@ export async function agentMessage(db: Db, companyId: string, waMessageId: strin
   const rows = await db
     .select({ text: whatsappOutbound.text })
     .from(whatsappOutbound)
-    .where(and(eq(whatsappOutbound.companyId, companyId), eq(whatsappOutbound.waMessageId, waMessageId)));
+    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, waMessageId)));
   return rows.length > 0 && !rows.every((r) => r.text.startsWith(READBACK_MARK));
 }
 
