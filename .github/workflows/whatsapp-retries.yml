@@ -34,7 +34,8 @@ jobs:
           code=$(curl -s -o out.json -w "%{http_code}" --max-time 90 -H "authorization: Bearer $CRON_SECRET" https://godown-blond.vercel.app/api/cron/whatsapp)
           cat out.json; echo
           [ "$code" = "200" ] || { echo "problems=The sweep answered HTTP $code." >> "$GITHUB_OUTPUT"; echo "::error::the sweep answered $code"; exit 1; }
-          healthy=$(jq -r '.health.healthy // true' out.json)
+          # Not `// true`: jq treats false as missing, which would hide every alert.
+          healthy=$(jq -r '.health.healthy != false' out.json)
           if [ "$healthy" != "true" ]; then
             echo "problems=$(jq -r '.health.problems | join("; ")' out.json)" >> "$GITHUB_OUTPUT"
             echo "::error::$(jq -r '.health.problems | join("; ")' out.json)"; exit 1

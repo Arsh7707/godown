@@ -35,6 +35,6 @@ describe("is the agent still replying?", () => {
     await out("failed", ago(20), 3);
     const h = await agentHealth(db, now);
     expect(h.healthy).toBe(false);
-    expect(h.problems).toEqual(["1 replies waiting more than 10 minutes to go out", "3 replies failed in the last hour (e.g. Periskope HTTP 500)"]);
+    expect(h.problems).toEqual(["1 replies waiting more than 10 minutes to go out", "3 replies failed in the last hour"]);
   });
 });
