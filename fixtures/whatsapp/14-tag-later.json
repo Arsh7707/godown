@@ -1,0 +1,1 @@
+{"title": "Order without a tag, then @Godown", "expect": "The order alone gets nothing (no tag). An owner replies to it with just '@Godown': it is read and the agent replies with what it read.", "messages": [{"from": "{staff}", "text": "Gupta Traders ko D-4012 6 pcs bhejna hai"}, {"from": "{owner}", "replyTo": "$0", "text": "@Godown"}]}
