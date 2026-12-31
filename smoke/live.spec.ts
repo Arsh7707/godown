@@ -40,6 +40,13 @@ test("nothing is readable without logging in", async ({ request }) => {
   }
 });
 
+test("asking for a login code reaches the database without a server error", async ({ request }) => {
+  // An invalid phone sends no code to anyone, but it runs the same rate-limit
+  // write as a real login, so a live database missing a table answers 500.
+  const res = await request.post("/api/auth/request", { data: { phone: "12" }, maxRedirects: 0 });
+  expect(res.status(), "login code request").toBeLessThan(500);
+});
+
 test("screens send you to log in", async ({ page }) => {
   for (const path of ["/", "/stock", "/pending", "/reports"]) {
     await page.goto(path);
