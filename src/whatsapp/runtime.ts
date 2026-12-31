@@ -15,7 +15,9 @@ import { ClaudeClassifier } from "./classify";
 import { ClaudeAssistant } from "./assistant";
 import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber, fakeAiWanted } from "./fake-ai";
 import { appSecret, directTestOn, metaApi, periskopeSecret } from "./meta";
-import { parsePeriskope, verifyPeriskope } from "./periskope";
+import { parsePeriskope, phoneOfChatId, redactPrivateChat, verifyPeriskope } from "./periskope";
+import { and, eq } from "drizzle-orm";
+import { users } from "@/db/schema";
 import { verifySignature } from "./signature";
 import { ingestWebhook } from "./ingest";
 import { processDue, type AgentDeps } from "./process";
@@ -141,8 +143,20 @@ export async function receivePeriskope(raw: string, signature: string | null, op
   } catch {
     body = { unparsed: raw.slice(0, 100_000) };
   }
+  // A private chat Godown won't read is stored without its words (see redactPrivateChat).
+  const members = directTestOn() ? await memberPhones(body) : new Set<string>();
+  body = redactPrivateChat(body, (phone) => members.has(phone)).body;
   const r = await ingestWebhook(db, body, (b) => parsePeriskope(b));
   if (r.newEventIds.length && opts.inline) await processDue(agentDeps(), { ids: r.newEventIds });
   else processSoon(r.newEventIds.length ? r.newEventIds : undefined);
   return Response.json({ ok: true, events: r.events, duplicates: r.duplicates });
+}
+
+/** Of the one-to-one sender in this delivery, whether they use Godown (their chat may then be the test chat). */
+async function memberPhones(body: unknown): Promise<Set<string>> {
+  const d = (body as { data?: { sender_phone?: string; author?: string; chat_id?: string } } | null)?.data;
+  const phone = phoneOfChatId(d?.sender_phone ?? d?.author ?? d?.chat_id ?? "");
+  if (!phone) return new Set();
+  const [u] = await db.select({ phone: users.phone }).from(users).where(and(eq(users.phone, phone), eq(users.active, true))).limit(1);
+  return new Set(u ? [u.phone] : []);
 }

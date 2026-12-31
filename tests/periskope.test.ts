@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
 import { freshDb, makeCompany } from "./helpers";
-import { PeriskopeApi, parsePeriskope, phoneOfChatId, signPeriskope, verifyPeriskope } from "@/whatsapp/periskope";
+import { PeriskopeApi, parsePeriskope, phoneOfChatId, redactPrivateChat, signPeriskope, verifyPeriskope } from "@/whatsapp/periskope";
 import { readMessage } from "@/whatsapp/webhook";
 import { ingestWebhook } from "@/whatsapp/ingest";
 import { MetaError, SimulatorMeta, metaApi, periskopeSecret, whatsappProvider } from "@/whatsapp/meta";
@@ -121,6 +121,29 @@ describe("Periskope sending", () => {
     expect(metaApi({ WHATSAPP_PROVIDER: "periskope" }).mode).toBe("simulator");
     expect(() => metaApi({ WHATSAPP_MODE: "live", WHATSAPP_PROVIDER: "periskope" })).toThrow(/PERISKOPE_API_KEY/);
     expect(metaApi({ WHATSAPP_MODE: "live", WHATSAPP_PROVIDER: "periskope", PERISKOPE_API_KEY: "k", PERISKOPE_PHONE: "9" })).toBeInstanceOf(PeriskopeApi);
+  });
+});
+
+describe("private chats Godown won't read", () => {
+  it("a one-to-one message from someone not using Godown keeps who and when, never the words or media", () => {
+    const { body } = periskopeBody({ group: "", from: "+919899999999", text: "personal stuff", image: "https://x/y.jpg", caption: "pic" });
+    const r = redactPrivateChat(body, () => false);
+    expect(r.redacted).toBe(true);
+    expect(JSON.stringify(r.body)).not.toMatch(/personal stuff|https:\/\/x|pic/);
+    expect((r.body as { data: Record<string, unknown> }).data).toMatchObject({ redacted: true, sender_phone: "919899999999@c.us", message_type: "image" });
+    // Still a message event: counted for the admin, never read.
+    expect(parsePeriskope(r.body, BOT)[0]).toMatchObject({ type: "message", waGroupId: null, senderPhone: "+919899999999" });
+  });
+
+  it("groups, the bot's own messages, and a member's test chat are kept whole", () => {
+    const group = periskopeBody({ group: GROUP, from: STAFF, text: "Gupta ko 5 pcs" }).body;
+    expect(redactPrivateChat(group, () => false)).toEqual({ body: group, redacted: false });
+    const own = periskopeBody({ group: "", from: BOT, text: "hi", fromMe: true }).body;
+    expect(redactPrivateChat(own, () => false).redacted).toBe(false);
+    const member = periskopeBody({ group: "", from: STAFF, text: "kitna pending hai" }).body;
+    expect(redactPrivateChat(member, (p) => p === STAFF).redacted).toBe(false);
+    const ack = { event_type: "message.ack.updated", data: { message_id: "m", chat_id: "919899999999@c.us", ack: 3 } };
+    expect(redactPrivateChat(ack, () => false).redacted).toBe(false);
   });
 });
 
