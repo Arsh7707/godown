@@ -229,20 +229,22 @@ export class PeriskopeApi implements MetaApi {
 
 /**
  * A one-to-one chat with the bot that Godown won't handle: only who, when
- * and what kind are kept, never the words, the media or the contact's name.
+ * and what kind are kept (of every message event: a delivery update carries
+ * the whole message too), never the words, the media or the contact's name.
  * Periskope sends every chat the bot's number is in, including people who
  * never agreed to Godown. Groups are kept whole (a group not linked yet must
  * be linkable, and its messages read once it is).
  */
 export function redactPrivateChat(body: unknown, keep: (phone: string) => boolean): { body: unknown; redacted: boolean } {
   const b = obj(body);
-  if (b.event_type !== "message.created") return { body, redacted: false };
+  const type = str(b.event_type) ?? str(b.event) ?? "";
+  if (!type.startsWith("message.")) return { body, redacted: false };
   const d = obj(b.data);
   const chat = str(d.chat_id) ?? "";
   if (chat.endsWith("@g.us") || d.from_me === true) return { body, redacted: false };
   const phone = phoneOfChatId(str(d.sender_phone) ?? str(d.author) ?? chat);
   if (phone && keep(phone)) return { body, redacted: false };
   const kept: Record<string, unknown> = { redacted: true };
-  for (const k of ["message_id", "unique_id", "chat_id", "from_me", "sender_phone", "author", "message_type", "timestamp"]) if (k in d) kept[k] = d[k];
-  return { body: { event_type: b.event_type, org_id: b.org_id, timestamp: b.timestamp, data: kept }, redacted: true };
+  for (const k of ["message_id", "unique_id", "chat_id", "from_me", "sender_phone", "author", "message_type", "timestamp", "ack"]) if (k in d) kept[k] = d[k];
+  return { body: { event_type: type, org_id: b.org_id, timestamp: b.timestamp, data: kept }, redacted: true };
 }
