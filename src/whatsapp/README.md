@@ -61,11 +61,15 @@ in both places is saved once.
 | `webhook.ts` | Meta's webhook JSON → events; group message fields |
 | `ingest.ts` | Store body, one event per item, dedupe |
 | `process.ts` | The agent: routing, replies, media, classify, read, retry/backoff |
-| `classify.ts` | Order / dispatch / pending question / chatter / unclear |
+| `classify.ts` | Order / dispatch / goods in / pending question / chatter / unclear |
 | `decide.ts` | What counts as an approval or rejection reply; the free chatter filter |
 | `drafts.ts` | Drafts, per-field confidence, approve / reject / expire, billing hook |
 | `readback.ts` | What a draft would save (plan), creating new names on "ok", the read-back message |
 | `answer.ts` | Pending answers and the "which party?" question |
+| `members.ts` | New people in the group: the owners' "what role?" question and its answer |
+| `cancel.ts` | Cancelling a saved entry from the chat |
+| `history.ts` | A linked group's last week, as context |
+| `ids.ts` | Matching message ids across Periskope's formats |
 | `assistant.ts` | "@Godown": when it's spoken to, the firm's books and the chat it reads, the answer |
 | `outbound.ts` | One message per cause, bursts sent as one, delivery status |
 | `texts.ts` | Everything the agent says (Hindi / English) |
@@ -104,6 +108,34 @@ in both places is saved once.
 - **Learns names the app's way.** Exact names and extra names match; anything
   else is a suggestion or a "new party / item?" for a person to confirm in the
   review screen. Picks are learned as extra names, as in the app.
+
+## Doing things from the chat
+
+Everything a firm does day to day works in the group, with no app:
+
+| Someone… | The agent… |
+|---|---|
+| posts an order or dispatch (text, slip photo, voice note) | replies once with what it read (📝) |
+| posts goods in: "maal aaya D-4012 50 pcs", a supplier's challan | the same read-back, with no party (`stock_in` → draft kind `stock`) |
+| an owner/supervisor replies **ok** to it, or reacts **👍** / ✅ / 👌 | saves it the app's way, one ✅ confirmation (stock: the new stock) |
+| replies a correction ("nahi, 6 pcs") | reads it again, shows it again |
+| replies **"cancel karo"** / "galat tha" to a ✅ confirmation | asks once "❌ cancel karein?"; an **ok** to that cancels it through the ledger (owner always; staff their own, same day) |
+| new to the group posts | is not read; the owners are asked once "👋 kya role dein?"; an owner's reply "staff Ramesh" / "supervisor" adds them (`members.ts`) and their last day's messages are read |
+| asks "@Godown …" | answers from the books and the chat (below) |
+
+A 👎 or ❌ reaction counts as "nahi". Reactions need `reaction.created` and
+`reaction.updated` on the Periskope webhook.
+
+When a group is linked on `/admin/whatsapp` (Periskope), its messages from the
+last 7 days (up to 200) are brought in as history (`history.ts`): never read for
+orders or answered, only chat context for "@Godown".
+
+The agent also keeps its own health: the `/api/cron/whatsapp` sweep (every 10
+minutes from GitHub Actions, `.github/workflows/whatsapp-retries.yml`, once
+the `CRON_SECRET` repository secret is set) runs due retries and reports
+replies stuck over 10 minutes or 3 failed sends in an hour; the job then
+opens one GitHub issue, closed when replies flow again. Private one-to-one
+chats Godown won't read are stored without their words.
 
 ## Talking to it ("@Godown")
 
