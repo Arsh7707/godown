@@ -23,6 +23,8 @@ Meta ──POST /api/whatsapp/webhook──► signature check (X-Hub-Signature-
                                      │  200 to Meta now; the rest runs after (next/server after())
                                      ▼
 process.ts   group id → firm (unknown group: kept, "unrouted", nothing else)
+             in a group: not tagged, and not a reply to the agent or to a message it read
+                                                                       → kept (chat context), nothing else, no AI call
              sender phone → member (users table) (stranger: "unknown sender" draft, never read)
              reply quoting a draft or its read-back, whole reply "ok/👍" → approve (owner/supervisor):
                                                                          new parties/items created, then saved
@@ -61,11 +63,15 @@ in both places is saved once.
 | `webhook.ts` | Meta's webhook JSON → events; group message fields |
 | `ingest.ts` | Store body, one event per item, dedupe |
 | `process.ts` | The agent: routing, replies, media, classify, read, retry/backoff |
-| `classify.ts` | Order / dispatch / pending question / chatter / unclear |
+| `classify.ts` | Order / dispatch / goods in / pending question / chatter / unclear |
 | `decide.ts` | What counts as an approval or rejection reply; the free chatter filter |
 | `drafts.ts` | Drafts, per-field confidence, approve / reject / expire, billing hook |
 | `readback.ts` | What a draft would save (plan), creating new names on "ok", the read-back message |
 | `answer.ts` | Pending answers and the "which party?" question |
+| `members.ts` | New people in the group: the owners' "what role?" question and its answer |
+| `cancel.ts` | Cancelling a saved entry from the chat |
+| `history.ts` | A linked group's last week, as context |
+| `ids.ts` | Matching message ids across Periskope's formats |
 | `assistant.ts` | "@Godown": when it's spoken to, the firm's books and the chat it reads, the answer |
 | `outbound.ts` | One message per cause, bursts sent as one, delivery status |
 | `texts.ts` | Everything the agent says (Hindi / English) |
@@ -105,15 +111,54 @@ in both places is saved once.
   else is a suggestion or a "new party / item?" for a person to confirm in the
   review screen. Picks are learned as extra names, as in the app.
 
+## Doing things from the chat
+
+In a group the agent only acts on what **tags it** (`@Godown …`, or tagging
+its number), and on replies to its own messages or to a message it already
+read (so "ok", 👍, corrections and "cancel karo" need no tag). Everything else
+is kept as chat context and not read: no AI call, no draft, nothing said. A
+photo is tagged in its caption. A voice note can't carry a tag, so someone
+replies to it (or to any message the agent passed over) with just
+**"@Godown"**, and that message is read as if it had been tagged. In a
+one-to-one chat every message is to it.
+
+Everything a firm does day to day works in the group, with no app:
+
+| Someone… | The agent… |
+|---|---|
+| posts an order or dispatch tagging it (text, slip photo with "@Godown" caption, voice note then "@Godown" in reply) | replies once with what it read (📝) |
+| posts goods in: "maal aaya D-4012 50 pcs", a supplier's challan | the same read-back, with no party (`stock_in` → draft kind `stock`) |
+| an owner/supervisor replies **ok** to it, or reacts **👍** / ✅ / 👌 | saves it the app's way, one ✅ confirmation (stock: the new stock) |
+| replies a correction ("nahi, 6 pcs") | reads it again, shows it again |
+| replies **"cancel karo"** / "galat tha" to a ✅ confirmation | asks once "❌ cancel karein?"; an **ok** to that cancels it through the ledger (owner always; staff their own, same day) |
+| new to the group tags it | is not read; the owners are asked once "👋 kya role dein?"; an owner's reply "staff Ramesh" / "supervisor" adds them (`members.ts`) and their last day's messages are read |
+| asks "@Godown …" | answers from the books and the chat (below) |
+
+A 👎 or ❌ reaction counts as "nahi". Reactions need `reaction.created` and
+`reaction.updated` on the Periskope webhook.
+
+When a group is linked on `/admin/whatsapp` (Periskope), its messages from the
+last 7 days (up to 200) are brought in as history (`history.ts`): never read for
+orders or answered, only chat context for "@Godown".
+
+The agent also keeps its own health: the `/api/cron/whatsapp` sweep (every 10
+minutes from GitHub Actions, `.github/workflows/whatsapp-retries.yml`, once
+the `CRON_SECRET` repository secret is set) runs due retries and reports
+replies stuck over 10 minutes or 3 failed sends in an hour; the job then
+opens one GitHub issue, closed when replies flow again. Private one-to-one
+chats Godown won't read are stored without their words.
+
 ## Talking to it ("@Godown")
 
 In a group the agent answers only when spoken to: a message that tags it
 (`@Godown`, `@गोदाम`, or its number as WhatsApp writes a tag, set in
 `WHATSAPP_AGENT_PHONE`), or a reply to something it said (not a read-back:
 replies to those are "ok" or a correction). In a one-to-one chat every
-message is to it. Orders said to it are still read as orders (draft,
-read-back, "ok"); anything else is answered by Claude from the firm's own
-books and the chat's recent messages only. It can't save or change anything,
+message is to it. Orders said to it are read as orders (draft, read-back,
+"ok"); pending questions are answered straight from the ledger; anything else
+is answered by Claude from the firm's own books and the chat's recent
+messages only. An unclear message with numbers in it ("Sharma 20") becomes a
+needs-review draft instead of a chat answer. It can't save or change anything,
 strangers are never answered, and the daily AI limit applies. Meta's docs
 don't say how a tag arrives in a group message's webhook, so the text is
 matched; check it once groups are live.

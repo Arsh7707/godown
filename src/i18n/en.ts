@@ -99,6 +99,7 @@ export const en = {
     captureVoice: "Voice note",
     captureText: "Message",
     orderLabel: "Order",
+    stockLabel: "Goods in",
     dispatchLabel: "Dispatch",
   },
   // entry screens

@@ -10,7 +10,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { ClaudeModel } from "@/extraction/claude";
 
 export const Classification = z.object({
-  kind: z.enum(["order", "dispatch", "pending_question", "chatter", "unclear"]),
+  kind: z.enum(["order", "dispatch", "stock_in", "pending_question", "chatter", "unclear"]),
   confidence: z.number().describe("0 to 1: how sure you are of the kind"),
   party: z.string().nullable().describe("For a pending question: the party (customer) asked about, as written; else null"),
   item: z.string().nullable().describe("For a pending question: the item asked about, as written; else null"),
@@ -32,11 +32,12 @@ export const CLASSIFY_PROMPT = `You sort messages posted in the WhatsApp group o
 kind:
 - "order": a customer (party) ordering or asking for goods: party plus items/quantities to be sent ("Sharma ko 20 piece 4012 bhejna hai", a slip listing a party's requirement).
 - "dispatch": goods that were sent or handed over to a party ("Sharma ka maal gaya, 20 piece, VRL se", a challan, a bilty/LR).
+- "stock_in": goods that CAME IN to the business's own godown, with items and quantities, and no customer party ("maal aaya: 4012 50 piece", "aaj 3 bora Crown aaye", "factory se 200 pcs aa gaye", a supplier's challan or bill for goods received).
 - "pending_question": someone asking how much is still to be sent / pending / baaki, for a party, an item, or overall ("kitna pending hai Sharma ka?", "4012 kitna baaki hai", "aaj kya bhejna hai?"). Put the party and item asked about, as written, in party and item.
 - "chatter": greetings, thanks, jokes, forwards, personal talk, "ok", talk not about an order, dispatch or pending goods.
 - "unclear": about the business (goods, parties, payments, stock, rates) but not clearly an order, dispatch or pending question, or you cannot tell which.
 
-A photo of a slip with a party and items is an order unless it says sent/dispatched/challan/bilty/LR. When unsure between order and dispatch, choose "unclear". Never guess a party or item that isn't there.`;
+A photo of a slip with a party and items is an order unless it says sent/dispatched/challan/bilty/LR. When unsure between order and dispatch, choose "unclear". Goods going OUT to a party are a dispatch; goods coming IN with no party to send to are stock_in. Never guess a party or item that isn't there.`;
 
 export class ClaudeClassifier implements Classifier {
   constructor(private models: { simple: ClaudeModel; complex: ClaudeModel }) {}

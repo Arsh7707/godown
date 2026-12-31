@@ -56,6 +56,13 @@ export const texts = {
     return [`✅ *${title}* · ${day}`, `Party: *${e.partyName}*`, lines.join("\n"), extra.join("\n")].filter(Boolean).join("\n");
   },
 
+  /** After goods in were approved: what came in, and the stock now. */
+  stockIn: (lang: Lang, date: string, lines: { itemName: string; unit: string; change: number; after: number }[]) => {
+    const day = formatDay(date, messages("en").date);
+    const rows = lines.map((l) => `• ${l.itemName} — +${formatQty(l.change)} ${l.unit} (${say(lang, "stock", "in stock")}: ${formatQty(l.after)} ${l.unit})`);
+    return [`✅ *${say(lang, "Maal add ho gaya", "Goods in saved")}* · ${day}`, ...rows].join("\n");
+  },
+
   /** A reply tried to approve a draft that still needs a person to pick a party or item. */
   needsApp: (lang: Lang) =>
     say(lang, "Party ya item pakka nahi hai. App ke Inbox mein dekh ke save karo.", "The party or an item isn't clear. Please check it in the app's Inbox and save it there."),

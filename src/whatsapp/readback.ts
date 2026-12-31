@@ -46,7 +46,7 @@ export type Blocker = "party" | "item" | "qty" | "unit" | "date" | "lines" | "un
 
 export interface Plan {
   draftId: string;
-  kind: "order" | "dispatch";
+  kind: "order" | "dispatch" | "stock";
   party: Ref | null;
   lines: PlanLine[];
   blockers: Blocker[];
@@ -102,15 +102,17 @@ function refFor(m: MatchResult, list: Catalog["parties"]): { ref: Ref | null; kn
 /** What saving this draft from the chat would save. */
 export function planFor(d: DraftRow, catalog: Catalog): Plan {
   const r = d.result as ExtractionResult;
-  const kind = d.kind === "dispatch" ? "dispatch" : "order";
+  const kind = d.kind === "dispatch" ? "dispatch" : d.kind === "stock" ? "stock" : "order";
   if (!r.ok || r.entries.length !== 1 || d.kind === "unclear" || d.flag)
     return { draftId: d.id, kind, party: null, lines: [], blockers: ["unclear"], allKnown: false };
   const e: DraftEntry = r.entries[0];
   const blockers = new Set<Blocker>();
   for (const i of e.issues) if (i.blocking && !SETTLED.includes(i.code) && BLOCKER[i.code]) blockers.add(BLOCKER[i.code]!);
 
-  const party = refFor(e.draft.party, catalog.parties);
-  if (!party.ref) blockers.add("party");
+  // Goods in come into the firm's own godown: no party.
+  const party = kind === "stock" ? { ref: null, known: true } : refFor(e.draft.party, catalog.parties);
+  if (kind === "stock") blockers.delete("party");
+  else if (!party.ref) blockers.add("party");
   let allKnown = party.known;
 
   const lines: PlanLine[] = e.draft.lines.map((l) => {
@@ -133,11 +135,11 @@ export function planFor(d: DraftRow, catalog: Catalog): Plan {
  * something still needs a person.
  */
 export async function settleDraft(db: Db, user: SessionUser, d: DraftRow, plan: Plan): Promise<DraftRow | null> {
-  if (plan.blockers.length || !plan.party) return null;
+  if (plan.blockers.length || (!plan.party && plan.kind !== "stock")) return null;
   const r = d.result as Extract<ExtractionResult, { ok: true }>;
   const e = r.entries[0];
   const ctx = ctxOf(user);
-  const partyId = plan.party.id ?? (await createParty(db, ctx, { name: plan.party.name })).id;
+  const partyId = plan.party ? (plan.party.id ?? (await createParty(db, ctx, { name: plan.party.name })).id) : null;
   const lines = [];
   for (const [i, l] of e.draft.lines.entries()) {
     const p = plan.lines[i];
@@ -147,7 +149,7 @@ export async function settleDraft(db: Db, user: SessionUser, d: DraftRow, plan: 
     const unit = p.item.id ? l.unit : p.unit && PACKING.has(p.unit) ? p.unit : null;
     lines.push({ ...l, unit, item: { status: "matched" as const, id: itemId, name: p.item.name, mention: l.item.mention ?? p.item.name, candidates: [] } });
   }
-  const party = { status: "matched" as const, id: partyId, name: plan.party.name, mention: e.draft.party.mention ?? plan.party.name, candidates: [] };
+  const party = plan.party && partyId ? { status: "matched" as const, id: partyId, name: plan.party.name, mention: e.draft.party.mention ?? plan.party.name, candidates: [] } : e.draft.party;
   const entry: DraftEntry = { draft: { ...e.draft, party, lines }, issues: e.issues.filter((i) => !SETTLED.includes(i.code)), readyToConfirm: true };
   return { ...d, result: { ...r, entries: [entry] } };
 }
@@ -176,6 +178,7 @@ const BLOCKER_TEXT: Record<Blocker, { hi: string; en: string }> = {
 /** The one message after a reading: what will be saved, and how to say yes or fix it. */
 export function readBackText(plans: Plan[], lang: Lang): string {
   const parts = plans.map((p) => {
+    if (p.kind === "stock") return [`*📦 ${say(lang, "Maal aaya", "Goods in")}*`, ...p.lines.map((l) => lineText(l, lang))].join("\n");
     const what = p.kind === "dispatch" ? say(lang, "Dispatch", "Dispatch") : say(lang, "Naya order", "New order");
     const party = p.party ? `*${p.party.name}*${p.party.id ? "" : ` _(${say(lang, "nayi party", "new party")})_`}` : say(lang, "_party?_", "_party?_");
     return [`*${what}*`, `Party: ${party}`, ...p.lines.map((l) => lineText(l, lang))].join("\n");

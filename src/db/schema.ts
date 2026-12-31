@@ -774,7 +774,7 @@ export const whatsappEvents = pgTable(
 );
 
 export const whatsappDraftStateEnum = pgEnum("whatsapp_draft_state", ["pending", "approved", "edited", "rejected", "expired"]);
-export const whatsappDraftKindEnum = pgEnum("whatsapp_draft_kind", ["order", "dispatch", "unclear"]);
+export const whatsappDraftKindEnum = pgEnum("whatsapp_draft_kind", ["order", "dispatch", "unclear", "stock"]);
 
 /**
  * An entry read from a group message, waiting in the Inbox. One message can

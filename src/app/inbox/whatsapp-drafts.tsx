@@ -10,7 +10,7 @@ import { inputClass } from "@/components/ui/field";
 
 export interface WaDraftView {
   id: string;
-  kind: "order" | "dispatch" | "unclear";
+  kind: "order" | "dispatch" | "stock" | "unclear";
   state: "pending" | "approved" | "edited" | "rejected" | "expired";
   flag: string | null;
   inputMethod: "photo" | "voice" | "text" | "form";
@@ -50,7 +50,7 @@ export function WhatsAppDrafts({ pending, recent, canEnter, auto }: { pending: W
     router.refresh();
   }
 
-  const label = (d: WaDraftView) => (d.kind === "order" ? t.inbox.orderLabel : d.kind === "dispatch" ? t.inbox.dispatchLabel : "WhatsApp");
+  const label = (d: WaDraftView) => (d.kind === "order" ? t.inbox.orderLabel : d.kind === "dispatch" ? t.inbox.dispatchLabel : d.kind === "stock" ? t.inbox.stockLabel : "WhatsApp");
   const what = (d: WaDraftView) =>
     d.summary || (d.sourceText ? d.sourceText.slice(0, 140) : d.inputMethod === "photo" ? `📷 ${t.wa.photo}` : d.inputMethod === "voice" ? `🎤 ${t.wa.voice}` : "");
   const note = (d: WaDraftView) =>
@@ -117,7 +117,7 @@ export function WhatsAppDrafts({ pending, recent, canEnter, auto }: { pending: W
                     </ButtonLink>
                   </>
                 ) : (
-                  <ButtonLink href={`/${d.kind}/new?wa=${d.id}`} variant="primary" size="md">
+                  <ButtonLink href={d.kind === "stock" ? `/stock/in?mode=receipt&wa=${d.id}` : `/${d.kind}/new?wa=${d.id}`} variant="primary" size="md">
                     {t.wa.review}
                   </ButtonLink>
                 )}

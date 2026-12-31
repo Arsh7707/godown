@@ -69,11 +69,23 @@ async function group(companyId: string, waGroupId = GROUP, language: "hi" | "en"
   return g;
 }
 
-/** Post a message in the group (as Meta would) and run the agent. */
-async function post(m: Parameters<typeof messageBody>[0]) {
-  const { id, body } = messageBody(m);
+/**
+ * Post a message in the group (as Meta would) and run the agent. In a group the agent only
+ * reads what tags it, so a new message tags it ("@Godown …", or in a photo's caption) unless
+ * `untagged`; a voice note can't carry a tag, so it is followed by a bare "@Godown" reply to it.
+ */
+async function post(m: Parameters<typeof messageBody>[0] & { untagged?: boolean }) {
+  const { untagged, ...sim } = m;
+  const tag = !untagged && !!sim.group && !sim.replyTo;
+  if (tag && !sim.image && !sim.audio && !mentionsAgent(sim.text)) sim.text = `@Godown ${sim.text ?? ""}`;
+  if (tag && sim.image && !mentionsAgent(sim.caption)) sim.caption = `@Godown ${sim.caption ?? ""}`.trim();
+  const { id, body } = messageBody(sim);
   const r = await ingestWebhook(db, body);
   await processDue(deps);
+  if (tag && sim.audio) {
+    await ingestWebhook(db, messageBody({ group: sim.group, from: sim.from, text: "@Godown", replyTo: id }).body);
+    await processDue(deps);
+  }
   return { id, ...r };
 }
 
@@ -153,7 +165,7 @@ describe("webhook parsing", () => {
 describe("storing webhooks", () => {
   it("keeps every body, and a message delivered twice once", async () => {
     await group(co.company.id);
-    const { body } = messageBody({ group: GROUP, from: STAFF, text: "Gupta Traders ko Cotton Poplin 30 meter bhejna hai", id: "wamid.dup" });
+    const { body } = messageBody({ group: GROUP, from: STAFF, text: "@Godown Gupta Traders ko Cotton Poplin 30 meter bhejna hai", id: "wamid.dup" });
     const a = await ingestWebhook(db, body);
     const b = await ingestWebhook(db, body);
     expect(a.newEventIds).toHaveLength(1);
@@ -301,15 +313,46 @@ describe("messages into drafts", () => {
     expect(r.entries[0].draft.lines).toHaveLength(2);
   });
 
-  it("chatter does nothing, and costs no AI call", async () => {
+  it("in a group, nothing untagged is read or answered, and it costs no AI call", async () => {
     let calls = 0;
     classifier = { classify: async (i) => (calls++, new FakeClassifier().classify(i)) };
-    await post({ group: GROUP, from: STAFF, text: "Good morning ji 🙏" });
+    await post({ group: GROUP, from: STAFF, text: "Good morning ji 🙏", untagged: true });
+    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai", untagged: true });
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai", untagged: true });
+    await post({ group: GROUP, from: "+919899999999", text: "Sharma ko 10 pcs", untagged: true });
+    expect(calls).toBe(0);
+    expect(await drafts()).toHaveLength(0);
+    expect(meta.sent).toHaveLength(0);
+    expect(meta.readBacks).toHaveLength(0);
+    expect((await events()).map((e) => e.outcome)).toEqual(["not_tagged", "not_tagged", "not_tagged", "not_tagged"]);
+  });
+
+  it("a tagged message reaches the AI even when it reads like chatter", async () => {
+    let calls = 0;
+    classifier = { classify: async (i) => (calls++, new FakeClassifier().classify(i)) };
     await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai" });
     expect(calls).toBe(1);
     expect(await drafts()).toHaveLength(0);
-    expect(meta.sent).toHaveLength(0);
-    expect((await events()).map((e) => e.outcome)).toEqual(["chatter", "chatter"]);
+  });
+
+  it("an order passed over for having no tag is read when someone replies to it with just @Godown", async () => {
+    const order = await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai", untagged: true });
+    expect(meta.readBacks).toHaveLength(0);
+    await post({ group: GROUP, from: OWNER, text: "@Godown", replyTo: order.id });
+    const [d] = await drafts();
+    expect(d).toMatchObject({ kind: "order", state: "pending", waMessageId: order.id, senderPhone: STAFF });
+    expect(meta.readBacks).toHaveLength(1);
+    expect(meta.readBacks[0].replyTo).toBe(order.id);
+    // Then "ok" under the order (or the read-back) saves it, untagged.
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.readBacks[0].id });
+    expect(await db.select().from(s.orders)).toHaveLength(1);
+  });
+
+  it("a photo is read when its caption tags the agent", async () => {
+    await post({ group: GROUP, from: STAFF, image: "slip-order.jpg", untagged: true });
+    expect(await drafts()).toHaveLength(0);
+    await post({ group: GROUP, from: STAFF, image: "slip-order.jpg", caption: "@Godown" , untagged: true });
+    expect(await drafts()).toHaveLength(1);
   });
 
   it("an unclear business message becomes a needs-review draft, never dropped", async () => {
@@ -824,8 +867,8 @@ describe("@Godown: talking to the agent", () => {
 
   it("not tagged: the same talk gets no answer (quiet in groups)", async () => {
     await approved();
-    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ka kya haal hai?" });
-    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai" });
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ka kya haal hai?", untagged: true });
+    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai", untagged: true });
     expect(meta.sent).toHaveLength(0);
   });
 
@@ -841,7 +884,7 @@ describe("@Godown: talking to the agent", () => {
 
   it("it gets the chat: who said what, members by name, itself as Godown", async () => {
     await approved();
-    await post({ group: GROUP, from: STAFF, text: "Sharma ji kal aayenge" });
+    await post({ group: GROUP, from: STAFF, text: "Sharma ji kal aayenge", untagged: true });
     let seen: AssistantInput | null = null;
     assistant = { reply: async (i) => ((seen = i), "theek") };
     await post({ group: GROUP, from: OWNER, text: "@Godown Sharma kab aayenge?" });

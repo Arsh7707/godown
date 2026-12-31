@@ -10,5 +10,5 @@ export default async function StockInPage({ searchParams }: PageProps<"/stock/in
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : undefined);
   const kind = one(sp.mode) === "count" ? "count" : "receipt";
-  return <EntryScreen kind={kind} today={todayIST()} day={pastDay(one(sp.date))} resume={one(sp.resume)} fix={one(sp.fix)} />;
+  return <EntryScreen kind={kind} today={todayIST()} day={pastDay(one(sp.date))} resume={one(sp.resume)} fix={one(sp.fix)} wa={kind === "receipt" ? one(sp.wa) : undefined} />;
 }

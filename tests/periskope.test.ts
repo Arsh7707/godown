@@ -11,6 +11,7 @@ import { processDue, type AgentDeps } from "@/whatsapp/process";
 import { periskopeBody, type PeriskopeSimMessage } from "@/whatsapp/simulator";
 import { FakeAssistant, FakeClassifier, FakeExtractor, FakeTranscriber } from "@/whatsapp/fake-ai";
 import { getPending } from "@/ledger/service";
+import { stockLevels } from "@/stock/service";
 import { READBACK_MARK } from "@/whatsapp/readback";
 import { importHistory } from "@/whatsapp/history";
 import { chatHistory } from "@/whatsapp/assistant";
@@ -185,8 +186,14 @@ describe("a firm's existing group through Periskope", () => {
   let meta: RecordingMeta;
   let deps: AgentDeps;
 
-  async function post(m: PeriskopeSimMessage) {
-    const { id, body } = periskopeBody(m);
+  /** Post in the group and run the agent. A new message @mentions the bot (as WhatsApp writes it) unless `untagged`. */
+  async function post(m: PeriskopeSimMessage & { untagged?: boolean }) {
+    const { untagged, ...sim } = m;
+    if (!untagged && sim.group && !sim.replyTo && !sim.fromMe && !sim.mentions?.includes(BOT)) {
+      sim.mentions = [...(sim.mentions ?? []), BOT];
+      sim.text = `@${BOT.replace(/\D/g, "")} ${sim.text ?? ""}`;
+    }
+    const { id, body } = periskopeBody(sim);
     const r = await ingestWebhook(db, body, (b) => parsePeriskope(b, BOT));
     await processDue(deps);
     return { id, ...r };
@@ -297,11 +304,11 @@ describe("a firm's existing group through Periskope", () => {
 
   it("linking brings in the chat's last week as context only: never read, never answered, never duplicated", async () => {
     const [g] = await db.select().from(s.whatsappGroups).where(eq(s.whatsappGroups.waGroupId, GROUP));
-    const old = (text: string, from: string, daysAgo: number, fromMe = false) => {
-      const { body } = periskopeBody({ group: GROUP, from, text, fromMe });
+    const old = (text: string, from: string, daysAgo: number, fromMe = false, tagged = false) => {
+      const { body } = periskopeBody({ group: GROUP, from, fromMe, ...(tagged ? { text: `@${BOT.replace(/\D/g, "")} ${text}`, mentions: [BOT] } : { text }) });
       return { ...body.data, timestamp: new Date(Date.now() - daysAgo * 86_400_000).toISOString() };
     };
-    const seen = await post({ group: GROUP, from: STAFF, text: "Sharma ka maal kal jayega" });
+    const seen = await post({ group: GROUP, from: STAFF, text: "Sharma ka maal kal jayega", untagged: true });
     const before = meta.sent.length;
     const list = [old("Gupta Traders ko D-4012 9 pcs bhejna hai", STAFF, 2), old("theek hai", OWNER, 1), old("📝 New order …", BOT, 1, true)];
     const [seenData] = (await db.select().from(s.whatsappEvents).where(eq(s.whatsappEvents.waMessageId, seen.id))).map((e) => (e.payload as { raw: unknown }).raw);
@@ -317,8 +324,8 @@ describe("a firm's existing group through Periskope", () => {
     expect(history).toHaveLength(3);
     const drafts = await db.select().from(s.whatsappDrafts);
     expect(drafts.filter((d) => history.some((h) => h.id === d.eventId))).toEqual([]);
-    // Its webhook arriving after the import listed it is still read, once.
-    const late = old("Gupta Traders ko D-4012 3 pcs bhejna hai", STAFF, 0);
+    // Its webhook arriving after the import listed it is still read, once (it tags the bot, so it is meant to be read).
+    const late = old("Gupta Traders ko D-4012 3 pcs bhejna hai", STAFF, 0, false, true);
     const ancient = old("Gupta Traders ko D-4012 1 pcs", STAFF, 24 * 30);
     expect(await importHistory(db, { ...meta, recentMessages: async () => [late, ancient] } as never, g)).toBe(1);
     const deliver = () => receive({ event_type: "message.created", data: late });
@@ -330,6 +337,37 @@ describe("a firm's existing group through Periskope", () => {
     const texts = chat.map((l) => l.text);
     expect(texts.indexOf("Gupta Traders ko D-4012 9 pcs bhejna hai")).toBeLessThan(texts.indexOf("Sharma ka maal kal jayega"));
     expect(texts.some((t) => t.startsWith("📝 New order …"))).toBe(false);
+  });
+
+  it("auto-approve never covers goods in: the owner's own \"maal aaya\" still waits for an ok", async () => {
+    await db.update(s.whatsappGroups).set({ autoApprove: true });
+    await post({ group: GROUP, from: OWNER, text: "Maal aaya D-4012 50 pcs" });
+    expect((await db.select().from(s.whatsappDrafts))[0]).toMatchObject({ kind: "stock", state: "pending" });
+  });
+
+  it("goods in from the chat: \"maal aaya\" → read-back → ok → stock up, one confirmation; cancel puts it back", async () => {
+    const inStock = async () => (await stockLevels(db, co.company.id, [co.d4012.id])).get(`${co.d4012.id}|`)?.inStock ?? 0;
+    const before = await inStock();
+    const msg = await post({ group: GROUP, from: STAFF, text: "Maal aaya D-4012 50 pcs" });
+    const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+    expect(readBack.text).toContain("*📦 Goods in*");
+    expect(readBack.text).toContain("• D-4012 — 50 pcs");
+    expect(readBack.text).not.toContain("Party:");
+    expect(await inStock()).toBe(before);
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: readBack.id });
+    expect(await inStock()).toBe(before + 5000);
+    const [d] = await db.select().from(s.whatsappDrafts);
+    expect(d).toMatchObject({ kind: "stock", state: "approved", decidedVia: "reply" });
+    const conf = meta.sent.find((m) => m.text.startsWith("✅"))!;
+    expect(conf).toMatchObject({ replyTo: msg.id });
+    expect(conf.text).toMatch(/^✅ \*Goods in saved\* · .+\n• D-4012 — \+50 pcs \(in stock: [\d.]+ pcs\)$/);
+    // Undo from the chat, like an order.
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: conf.id });
+    const ask = meta.sent.find((m) => m.text.startsWith("❌"))!;
+    expect(ask.text).toContain("goods-in entry");
+    await post({ group: GROUP, from: OWNER, text: "ok", replyTo: ask.id });
+    expect(await inStock()).toBe(before);
+    expect(meta.sent.at(-1)!.text).toBe("✅ Goods-in entry cancelled.");
   });
 
   it("a queued send's provisional id is replaced by the real one when the bot's copy comes back", async () => {
@@ -407,7 +445,7 @@ describe("a firm's existing group through Periskope", () => {
 
     it("is asked about once; an owner's \"staff Ramesh\" adds them, and what they posted is read", async () => {
       const first = await post({ group: GROUP, from: NEW, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
-      await post({ group: GROUP, from: NEW, text: "jaldi bhejna" });
+      await post({ group: GROUP, from: NEW, text: "jaldi bhejna", untagged: true });
       expect(meta.sent.filter((m) => m.text.startsWith(READBACK_MARK))).toEqual([]);
       expect(asks()).toHaveLength(1);
       expect(asks()[0].text).toContain("+91 98222 22222");
@@ -471,7 +509,7 @@ describe("a firm's existing group through Periskope", () => {
   });
 
   it("group chatter gets nothing, and an unknown group is kept untouched", async () => {
-    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai" });
+    await post({ group: GROUP, from: STAFF, text: "aaj bahut garmi hai", untagged: true });
     const other = await post({ group: "120363999999999999@g.us", from: STAFF, text: "Gupta Traders ko D-4012 5 pcs" });
     expect(meta.sent).toEqual([]);
     expect(await outcome(other.id)).toBe("unknown_group");

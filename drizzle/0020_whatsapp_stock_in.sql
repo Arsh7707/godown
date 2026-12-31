@@ -1,0 +1,1 @@
+ALTER TYPE "public"."whatsapp_draft_kind" ADD VALUE 'stock';
