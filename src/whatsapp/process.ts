@@ -36,8 +36,8 @@ import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, linkOwnMessage, queueOutbound } from "./outbound";
 import { waIdMatches } from "./ids";
-import { askToCancel, asksToCancel, cancelAsked, cancelDoneText, cancelSaved, savedEntryQuoted } from "./cancel";
-import { answerMemberAsk, askAboutNewMember, memberAddedText, memberAsked, parseMemberAnswer } from "./members";
+import { askToCancel, asksToCancel, cancelAsked, cancelDoneText, cancelSaved, savedEntryQuoted, cancelNotYetText, whichToCancelText } from "./cancel";
+import { answerMemberAsk, askAboutNewMember, memberAddedText, memberExistsText, memberAsked, parseMemberAnswer } from "./members";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
 
@@ -98,11 +98,11 @@ export async function processDue(deps: AgentDeps, opts: { ids?: string[]; limit?
     else summary.failed++;
     if (r.groupId) groups.add(r.groupId);
   }
-  summary.sent = (await flushOutbound(deps.db, deps.meta, [...groups])).sent;
+  summary.sent = (await flushOutbound(deps.db, deps.meta, [...groups], now)).sent;
   // Sends that failed in an earlier run (not this one: those wait for the next).
   const retrySends = await deps.db.select({ groupId: whatsappOutbound.groupId }).from(whatsappOutbound).where(eq(whatsappOutbound.state, "queued")).limit(20);
   const waiting = [...new Set(retrySends.map((r) => r.groupId))].filter((g) => !groups.has(g));
-  if (waiting.length) summary.sent += (await flushOutbound(deps.db, deps.meta, waiting)).sent;
+  if (waiting.length) summary.sent += (await flushOutbound(deps.db, deps.meta, waiting, now)).sent;
   summary.expired = await expireDrafts(deps.db, now);
   return summary;
 }
@@ -275,8 +275,10 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     if (askedPhone && answer) {
       if (sender.role !== "owner") return { ...routed, outcome: "member:not_owner" };
       const r = await answerMemberAsk(deps.db, group, sender.id, askedPhone, answer);
-      if (answer.role !== "none" && r.outcome !== "member:not_owner")
-        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: memberAddedText(group.language, askedPhone, answer.name, answer.role), replyTo: msg.id });
+      if (answer.role !== "none" && r.outcome !== "member:not_owner") {
+        const text = r.outcome === "member:exists" ? memberExistsText(group.language, askedPhone) : memberAddedText(group.language, askedPhone, answer.name, answer.role);
+        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text, replyTo: msg.id });
+      }
       return { ...routed, outcome: r.outcome };
     }
     // "ok" to the agent's "cancel this?" question: cancelled through the ledger.
@@ -289,11 +291,20 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
         await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: cancelDoneText(group.language, outcome, row?.kind ?? "order"), replyTo: msg.id });
         return { ...routed, outcome: `cancel:${outcome}` };
       }
-      if (d?.action === "reject") return { ...routed, outcome: "cancel:kept" };
+      if (d?.action === "reject") {
+        // "cancel karo" reads as a "no": say the entry is still there, so it isn't taken as cancelled.
+        if (/cancel|कैंसल|रद्द/i.test(msg.text ?? "") && !/\b(mat|nahi|nahin|no|don'?t)\b|मत|नहीं/i.test(msg.text ?? ""))
+          await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: cancelNotYetText(group.language), replyTo: msg.id });
+        return { ...routed, outcome: "cancel:kept" };
+      }
     }
     // "cancel karo" / "galat tha" to a saved entry's confirmation (or its message): asked once, nothing changes yet.
     if (asksToCancel(msg.text)) {
       const saved = await savedEntryQuoted(deps.db, group.companyId, msg.replyTo);
+      if (saved === "several") {
+        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: whichToCancelText(group.language), replyTo: msg.id });
+        return { ...routed, outcome: "cancel:several" };
+      }
       if (saved) {
         await askToCancel(deps.db, group, saved, ev.id, msg.id);
         return { ...routed, outcome: "cancel:asked" };
@@ -312,6 +323,8 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
       const quoted = await draftsQuoted(deps.db, group.companyId, msg.replyTo);
       if (quoted.length) return { ...routed, outcome: await correction(deps, ev, group, sender, input, quoted, msg.text ?? "") };
     }
+    // A reaction only ever answers something waiting: a 👎 on a saved ✅ is not a question for @Godown.
+    if ((ev.payload as { raw?: { reaction?: string } }).raw?.reaction) return { ...routed, outcome: "reaction:nothing_pending" };
     const asked = await whichPartyAsked(deps.db, group.companyId, msg.replyTo);
     if (asked) {
       const pick = pickCandidate(msg.text ?? "", asked);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import * as s from "@/db/schema";
 import type { Db } from "@/db/types";
 import { freshDb, makeCompany } from "./helpers";
@@ -14,6 +14,9 @@ import { getPending } from "@/ledger/service";
 import { READBACK_MARK } from "@/whatsapp/readback";
 import { importHistory } from "@/whatsapp/history";
 import { chatHistory } from "@/whatsapp/assistant";
+
+import { parseMemberAnswer } from "@/whatsapp/members";
+import { linkOwnMessage } from "@/whatsapp/outbound";
 
 vi.mock("server-only", () => ({}));
 
@@ -144,8 +147,17 @@ describe("private chats Godown won't read", () => {
     expect(redactPrivateChat(own, () => false).redacted).toBe(false);
     const member = periskopeBody({ group: "", from: STAFF, text: "kitna pending hai" }).body;
     expect(redactPrivateChat(member, (p) => p === STAFF).redacted).toBe(false);
-    const ack = { event_type: "message.ack.updated", data: { message_id: "m", chat_id: "919899999999@c.us", ack: 3 } };
-    expect(redactPrivateChat(ack, () => false).redacted).toBe(false);
+  });
+
+  it("a delivery update carries the whole message: a private one loses its words too, and still counts as delivered", () => {
+    const ack = { event_type: "message.ack.updated", data: { message_id: "m", chat_id: "919899999999@c.us", from_me: false, ack: 3, body: "personal stuff", media: { path: "https://x/y.jpg" } } };
+    const r = redactPrivateChat(ack, () => false);
+    expect(JSON.stringify(r.body)).not.toMatch(/personal stuff|https:\/\/x/);
+    expect(parsePeriskope(r.body, BOT)[0]).toMatchObject({ type: "status", waMessageId: "m", payload: { status: { status: "read" } } });
+    // The bot's own messages, and reactions (a group's may not name the chat), are left as they are.
+    const ours = { event_type: "message.ack.updated", data: { ...ack.data, from_me: true } };
+    expect(redactPrivateChat(ours, () => false).redacted).toBe(false);
+    expect(redactPrivateChat({ event_type: "reaction.created", data: { reaction: "👍", message_id: "m" } }, () => false).redacted).toBe(false);
   });
 });
 
@@ -221,7 +233,10 @@ describe("a firm's existing group through Periskope", () => {
     // Asked first: nothing changes yet.
     await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: confirmation.id });
     const ask = meta.sent.find((m) => m.text.startsWith("❌"))!;
-    expect(ask.text).toBe("❌ Cancel this order?\nReply *ok* to this message.");
+    expect(ask.text).toMatch(/^❌ Cancel this order\?\nParty: \*Gupta Traders\*\n• D-4012 — 5 pcs[\s\S]*Reply \*ok\* to this message\.$/);
+    // "cancel karo" to the question is not yet the "ok": said plainly, not silently kept.
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: ask.id });
+    expect(meta.sent.at(-1)!.text).toMatch(/^Not cancelled yet/);
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
     // A stray "ok" that isn't a reply to the question cancels nothing.
     await post({ group: GROUP, from: OWNER, text: "ok" });
@@ -233,6 +248,17 @@ describe("a firm's existing group through Periskope", () => {
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: ask.id });
     expect(meta.sent.at(-1)!.text).toBe("This was already cancelled.");
     void order;
+  });
+
+  it("a message holding two confirmations is never guessed at: nothing is asked or cancelled", async () => {
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+    await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 7 pcs bhejna hai" });
+    for (const rb of meta.sent.filter((m) => m.text.startsWith(READBACK_MARK))) await post({ group: GROUP, from: OWNER, text: "ok", replyTo: rb.id });
+    // As when both confirmations go out in one message.
+    await db.update(s.whatsappOutbound).set({ waMessageId: "joined-confirmation" }).where(like(s.whatsappOutbound.causeKey, "approval:%"));
+    await post({ group: GROUP, from: OWNER, text: "cancel karo", replyTo: "joined-confirmation" });
+    expect(meta.sent.at(-1)!.text).toMatch(/more than one entry/);
+    expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(1200);
   });
 
   it("staff can't cancel someone else's saved order from the chat", async () => {
@@ -262,6 +288,11 @@ describe("a firm's existing group through Periskope", () => {
     expect(d).toMatchObject({ state: "approved", decidedVia: "reply" });
     expect((await getPending(db, co.owner, { partyId: co.gupta.id })).byParty[0].balance).toBe(500);
     expect(meta.sent.filter((m) => m.text.startsWith("✅"))).toEqual([expect.objectContaining({ replyTo: order.id })]);
+    // A 👎 on the saved ✅ changes nothing and gets no answer.
+    const confirmation = meta.sent.find((m) => m.text.startsWith("✅"))!;
+    const said = meta.sent.length;
+    await receive({ event_type: "reaction.created", org_id: "org", data: { reaction_id: `true_${GROUP}_R9_x@c.us`, message_id: confirmation.id, chat_id: GROUP, sender_id: `${OWNER.slice(1)}@c.us`, reaction: "👎", id: { fromMe: false } } });
+    expect(meta.sent).toHaveLength(said);
   });
 
   it("linking brings in the chat's last week as context only: never read, never answered, never duplicated", async () => {
@@ -332,6 +363,28 @@ describe("a firm's existing group through Periskope", () => {
     expect(rb.state).toBe("read");
   });
 
+  it("the same text sent twice: the copy coming back never re-keys the earlier one, and does nothing when it can't tell", async () => {
+    const [group] = await db.select().from(s.whatsappGroups);
+    const row = (causeKey: string, waMessageId: string | null) => ({ companyId: co.company.id, groupId: group.id, causeKey, text: "same words", waMessageId, state: waMessageId ? ("sent" as const) : ("queued" as const) });
+    const ids = async () => (await db.select().from(s.whatsappOutbound).orderBy(s.whatsappOutbound.causeKey)).map((r) => r.waMessageId);
+    const echo = (id: string) => linkOwnMessage(db, { waMessageId: id, uniqueId: "nobody-knows-this", waGroupId: GROUP, text: "same words" });
+
+    await db.insert(s.whatsappOutbound).values([row("a", `true_${GROUP}_FIRSTSEND1`), row("b", null)]);
+    expect(await echo(`true_${GROUP}_SECONDSEND`)).toBe(1);
+    expect(await ids()).toEqual([`true_${GROUP}_FIRSTSEND1`, `true_${GROUP}_SECONDSEND`]);
+
+    await db.delete(s.whatsappOutbound);
+    await db.insert(s.whatsappOutbound).values([row("a", "unquotable-1"), row("b", "unquotable-2")]);
+    expect(await echo(`true_${GROUP}_WHICHONE01`)).toBe(0);
+    expect(await ids()).toEqual(["unquotable-1", "unquotable-2"]);
+  });
+
+  it("messages sent joined as one all get the id of the copy that comes back", async () => {
+    const [group] = await db.select().from(s.whatsappGroups);
+    await db.insert(s.whatsappOutbound).values(["first", "second"].map((text) => ({ companyId: co.company.id, groupId: group.id, causeKey: text, text, waMessageId: "send-result", state: "sent" as const })));
+    expect(await linkOwnMessage(db, { waMessageId: `true_${GROUP}_JOINEDSEND`, waGroupId: GROUP, text: "first\n\nsecond" })).toBe(2);
+  });
+
   it("a plain ok that quotes nothing still approves nothing", async () => {
     await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
     await post({ group: GROUP, from: OWNER, text: "ok" });
@@ -366,6 +419,36 @@ describe("a firm's existing group through Periskope", () => {
       await post({ group: GROUP, from: OWNER, text: "nahi", replyTo: ask.id });
       expect(await db.select().from(s.users).where(eq(s.users.phone, NEW))).toHaveLength(0);
       expect(asks()).toHaveLength(1);
+    });
+
+    it("an \"ok\" they sent before having a role approves nothing once they get one", async () => {
+      await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+      const readBack = meta.sent.find((m) => m.text.startsWith(READBACK_MARK))!;
+      await post({ group: GROUP, from: NEW, text: "ok", replyTo: readBack.id });
+      await post({ group: GROUP, from: OWNER, text: "supervisor", replyTo: asks()[0].id });
+      await processDue(deps);
+      expect((await db.select().from(s.whatsappDrafts).where(eq(s.whatsappDrafts.kind, "order")))[0].state).toBe("pending");
+      expect(await db.select().from(s.orders)).toHaveLength(0);
+    });
+
+    it("someone on the list already is never reported as added", async () => {
+      await post({ group: GROUP, from: NEW, text: "hello sab" });
+      const ask = asks()[0];
+      await post({ group: GROUP, from: OWNER, text: "staff Ramesh", replyTo: ask.id });
+      meta.sent = [];
+      await post({ group: GROUP, from: OWNER, text: "supervisor", replyTo: ask.id });
+      expect(meta.sent.map((m) => m.text)).toEqual([expect.stringContaining("already on a team list")]);
+      const [u] = await db.select().from(s.users).where(eq(s.users.phone, NEW));
+      expect(u.supervisor).toBe(false);
+    });
+
+    it("reads the owner's answer strictly", () => {
+      expect(parseMemberAnswer("add supervisor Ramesh")).toEqual({ role: "supervisor", name: "Ramesh" });
+      expect(parseMemberAnswer("haan supervisor")).toEqual({ role: "supervisor", name: null });
+      expect(parseMemberAnswer("staff bana do")).toEqual({ role: "staff", name: null });
+      expect(parseMemberAnswer("haan")).toEqual({ role: "staff", name: null });
+      expect(parseMemberAnswer("nahi")).toEqual({ role: "none" });
+      for (const unsure of ["staff nahi", "staff mat banao", "add nahi", "ok", "kal dekhte hain"]) expect(parseMemberAnswer(unsure)).toBeNull();
     });
   });
 
