@@ -36,6 +36,7 @@ import { directPhone } from "./meta";
 import { answerPending, partyAnswer, pickCandidate } from "./answer";
 import { applyStatus, flushOutbound, linkOwnMessage, queueOutbound } from "./outbound";
 import { waIdMatches } from "./ids";
+import { answerMemberAsk, askAboutNewMember, memberAddedText, memberAsked, parseMemberAnswer } from "./members";
 
 export type EventRow = typeof whatsappEvents.$inferSelect;
 
@@ -249,6 +250,8 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
 
   // Not a member of this firm: never read by the AI, never answered. A person sees it in the Inbox.
   if (!sender) {
+    // The owners are asked once, in the group, what role this person gets (see members.ts).
+    if (ev.senderPhone) await askAboutNewMember(deps.db, group, ev.senderPhone);
     if (msg.kind === "text" && obviousChatter(msg.text)) return { ...routed, outcome: "chatter_unknown_sender" };
     await flaggedDraft(deps.db, input, "unknown_sender");
     return { ...routed, outcome: "unknown_sender" };
@@ -265,6 +268,16 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
 
   // A reply: approve / reject a draft, or pick a party the agent asked about.
   if (msg.replyTo && msg.kind === "text") {
+    // An owner answering "what role for this new person?".
+    const askedPhone = await memberAsked(deps.db, group.companyId, msg.replyTo);
+    const answer = askedPhone ? parseMemberAnswer(msg.text) : null;
+    if (askedPhone && answer) {
+      if (sender.role !== "owner") return { ...routed, outcome: "member:not_owner" };
+      const r = await answerMemberAsk(deps.db, group, sender.id, askedPhone, answer);
+      if (answer.role !== "none" && r.outcome !== "member:not_owner")
+        await queueOutbound(deps.db, { ...routed, causeKey: `event:${ev.id}`, text: memberAddedText(group.language, askedPhone, answer.name, answer.role), replyTo: msg.id });
+      return { ...routed, outcome: r.outcome };
+    }
     const decision = parseDecision(msg.text);
     if (decision) {
       const r = await decideByReply(deps.db, { companyId: group.companyId, quoted: msg.replyTo, senderUserId: sender.id, decision, replyMessageId: msg.id });

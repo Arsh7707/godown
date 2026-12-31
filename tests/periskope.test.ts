@@ -254,6 +254,36 @@ describe("a firm's existing group through Periskope", () => {
     expect(await db.select().from(s.orders)).toHaveLength(0);
   });
 
+  describe("a new person in the group", () => {
+    const NEW = "+919822222222";
+    const asks = () => meta.sent.filter((m) => m.text.startsWith("👋"));
+
+    it("is asked about once; an owner's \"staff Ramesh\" adds them, and what they posted is read", async () => {
+      const first = await post({ group: GROUP, from: NEW, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
+      await post({ group: GROUP, from: NEW, text: "jaldi bhejna" });
+      expect(meta.sent.filter((m) => m.text.startsWith(READBACK_MARK))).toEqual([]);
+      expect(asks()).toHaveLength(1);
+      expect(asks()[0].text).toContain("+91 98222 22222");
+      await post({ group: GROUP, from: OWNER, text: "staff Ramesh", replyTo: asks()[0].id });
+      const [u] = await db.select().from(s.users).where(eq(s.users.phone, NEW));
+      expect(u).toMatchObject({ name: "Ramesh", role: "staff", supervisor: false, companyId: co.company.id });
+      expect(meta.sent.some((m) => m.text === "✅ *Ramesh* is now *staff*.")).toBe(true);
+      // Their earlier message is read now, like any member's: a read-back quoting it.
+      await processDue(deps);
+      expect(meta.sent.find((m) => m.text.startsWith(READBACK_MARK))).toMatchObject({ replyTo: first.id });
+    });
+
+    it("only an owner's answer counts; \"nahi\" adds nobody", async () => {
+      await post({ group: GROUP, from: NEW, text: "hello sab" });
+      const ask = asks()[0];
+      await post({ group: GROUP, from: STAFF, text: "supervisor", replyTo: ask.id });
+      expect(await db.select().from(s.users).where(eq(s.users.phone, NEW))).toHaveLength(0);
+      await post({ group: GROUP, from: OWNER, text: "nahi", replyTo: ask.id });
+      expect(await db.select().from(s.users).where(eq(s.users.phone, NEW))).toHaveLength(0);
+      expect(asks()).toHaveLength(1);
+    });
+  });
+
   it("a real @mention of the bot is talking to it: answered once, tag left out of the question", async () => {
     await post({ group: GROUP, from: STAFF, text: "Gupta Traders ko D-4012 5 pcs bhejna hai" });
     await post({ group: GROUP, from: OWNER, text: "ok", replyTo: meta.sent[0].id });
