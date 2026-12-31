@@ -18,7 +18,7 @@ type Chat = { chat: { text: string; agent: boolean; id: string | null; outcome: 
 test("a group order becomes an Inbox draft; saving it posts one confirmation", async ({ page, seed }) => {
   const tag = String(Date.now()).slice(-3);
   const qty = 3 + (Number(tag) % 5);
-  const sim = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `Gupta Traders ko Probe Cloth ${qty} pcs bhejna hai #${tag}` } } });
+  const sim = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `@Godown Gupta Traders ko Probe Cloth ${qty} pcs bhejna hai #${tag}` } } });
   expect(sim.status()).toBe(200);
   const [msgId] = ((await sim.json()) as { ids: string[] }).ids;
 
@@ -43,10 +43,10 @@ test("a group order becomes an Inbox draft; saving it posts one confirmation", a
 });
 
 test("a dispatch approved by the owner's reply is saved and confirmed with the balance", async ({ page, seed }) => {
-  const order = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "Gupta Traders ko Probe Cloth 9 pcs bhejna hai" } } });
+  const order = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "@Godown Gupta Traders ko Probe Cloth 9 pcs bhejna hai" } } });
   const [orderId] = ((await order.json()) as { ids: string[] }).ids;
   await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{owner}", text: "theek hai", replyTo: orderId } } });
-  const sent = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "Gupta Traders ka maal gaya, Probe Cloth 4 pcs" } } });
+  const sent = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "@Godown Gupta Traders ka maal gaya, Probe Cloth 4 pcs" } } });
   const [sentId] = ((await sent.json()) as { ids: string[] }).ids;
   // A staff member's ok approves nothing.
   await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: "ok", replyTo: sentId } } });
@@ -67,7 +67,7 @@ test("a dispatch approved by the owner's reply is saved and confirmed with the b
 test("a new party is approved from the chat alone: ok to the agent's read-back creates it and saves", async ({ page, seed }) => {
   // Letters only, two words: how the test reader finds a party it doesn't know.
   const name = `Chat ${Array.from({ length: 6 }, () => "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]).join("").replace(/^./, (c) => c.toUpperCase())}`;
-  const msg = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `${name} ko Probe Cloth 2 pcs bhejna hai` } } });
+  const msg = await page.request.post("/api/whatsapp/simulate", { data: { companyId: seed.companyId, message: { from: "{staff}", text: `@Godown ${name} ko Probe Cloth 2 pcs bhejna hai` } } });
   const [msgId] = ((await msg.json()) as { ids: string[] }).ids;
   let chat = ((await (await page.request.get(`/api/whatsapp/simulate?companyId=${seed.companyId}`)).json()) as Chat).chat;
   const readBack = chat.find((m) => m.agent && m.replyTo === msgId && m.text.startsWith("📝"));

@@ -5,6 +5,7 @@
  * that failed once is tried again with backoff and never lost.
  *
  *   message → its firm (by group) → its sender (by phone)
+ *     in a group, not tagged and not a reply to the agent → kept, nothing else
  *     reply quoting a draft?      → approve / reject (owners, supervisors)
  *     reply to "which party?"     → answer for the party picked
  *     obvious chatter             → nothing (no AI call)
@@ -249,6 +250,17 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     sourceText: msg.text ? displayScript(msg.text.trim()) : null,
   };
 
+  // Spoken to: tagged (in the text or a photo's caption), replying to the agent, or in a one-to-one chat.
+  const direct = !!directPhone(group.waGroupId ?? "");
+  const tagged = mentionsAgent(msg.text) || msg.mentioned;
+  const repliesToAgent = !!msg.replyTo && !!(await agentMessage(deps.db, group.companyId, msg.replyTo));
+
+  // In a group the agent only speaks when tagged or replied to. Everything else is kept (and read
+  // as chat context for @Godown) but not read by the AI and never answered. Replies to an
+  // earlier tagged message (an "ok" or "cancel karo" under the order itself) still count.
+  if (!direct && !tagged && !(msg.replyTo && (await quotesAgentWork(deps.db, group.companyId, msg.replyTo))))
+    return { ...routed, outcome: "not_tagged" };
+
   // Not a member of this firm: never read by the AI, never answered. A person sees it in the Inbox.
   if (!sender) {
     // The owners are asked once, in the group, what role this person gets (see members.ts).
@@ -258,13 +270,26 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
     return { ...routed, outcome: "unknown_sender" };
   }
 
-  // Spoken to: tagged, or in a one-to-one chat. The tag is not part of what is read.
-  const tagged = (msg.kind === "text" && mentionsAgent(msg.text)) || msg.mentioned;
-  let addressed = tagged || !!directPhone(group.waGroupId ?? "");
+  // The tag is not part of what is read.
+  const addressed = tagged || direct || repliesToAgent;
   if (tagged && msg.text) {
     // A real @mention is written as "@<number>" (sometimes a hidden id): dropped too.
     msg.text = withoutMention(msg.mentioned ? msg.text.replace(/@\d{8,}\b[,:]?/g, " ") : msg.text);
     input.sourceText = msg.text ? displayScript(msg.text) : null;
+  }
+
+  // "@Godown" alone, replying to a message the agent passed over (a voice note can't carry a tag):
+  // that message is read now, as if it had been tagged, and this one says nothing itself.
+  if (tagged && msg.replyTo && !/\d/.test(msg.text ?? "")) {
+    const quotedId = await untaggedEvent(deps.db, group, msg.replyTo);
+    if (quotedId) {
+      await deps.db
+        .update(whatsappEvents)
+        .set({ state: "pending", outcome: null, nextAttemptAt: new Date(0), payload: sql`jsonb_set(${whatsappEvents.payload}, '{mentioned}', 'true'::jsonb)` })
+        .where(eq(whatsappEvents.id, quotedId));
+      await processEvent(deps, quotedId);
+      return { ...routed, outcome: "tagged_quoted" };
+    }
   }
 
   // A reply: approve / reject a draft, or pick a party the agent asked about.
@@ -338,8 +363,6 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
         }
       }
     }
-    // A reply to something the agent said is talking to it.
-    if (await agentMessage(deps.db, group.companyId, msg.replyTo)) addressed = true;
   }
 
   // Free filter first: "ok", "🙏", "good morning" never reach the AI (unless it was tagged: "@Godown hi").
@@ -398,7 +421,9 @@ async function message(deps: AgentDeps, ev: EventRow): Promise<Handled> {
   }
 
   // Spoken to, and not an order or a dispatch: answered from the books and the chat.
-  if (addressed && readers.assistant && (c.kind === "chatter" || c.kind === "unclear" || (tagged && c.kind === "pending_question"))) {
+  // An unclear message with numbers in it ("Sharma 20") is business: a needs-review draft, not a chat answer.
+  const talk = c.kind === "chatter" || (c.kind === "unclear" && !/\d/.test(input.sourceText ?? ""));
+  if (addressed && readers.assistant && talk) {
     const text = await readers.assistant
       .reply(
         { lang: group.language, firm: user.companyName, asker: { name: user.name, role: user.role }, question: input.sourceText || msg.text || "", history: await chatHistory(deps.db, group, ev.receivedAt), books: await firmBooks(deps.db, ctxOf(user)) },
@@ -520,6 +545,32 @@ async function asDirectChat(db: Db, ev: EventRow): Promise<EventRow> {
 }
 
 /** The candidates of a "which party?" question, if that is what was replied to. */
+/** The quoted message, if it was posted in this group and passed over for having no tag. */
+async function untaggedEvent(db: Db, group: Group, quoted: string): Promise<string | null> {
+  const [row] = await db
+    .select({ id: whatsappEvents.id })
+    .from(whatsappEvents)
+    .where(and(eq(whatsappEvents.waGroupId, group.waGroupId ?? ""), eq(whatsappEvents.outcome, "not_tagged"), waIdMatches(whatsappEvents.waMessageId, quoted)))
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/** The quoted message is one the agent sent, or one it already read (a tagged order it has a draft for). */
+async function quotesAgentWork(db: Db, companyId: string, quoted: string): Promise<boolean> {
+  const [out] = await db
+    .select({ id: whatsappOutbound.id })
+    .from(whatsappOutbound)
+    .where(and(eq(whatsappOutbound.companyId, companyId), waIdMatches(whatsappOutbound.waMessageId, quoted)))
+    .limit(1);
+  if (out) return true;
+  const [draft] = await db
+    .select({ id: whatsappDrafts.id })
+    .from(whatsappDrafts)
+    .where(and(eq(whatsappDrafts.companyId, companyId), waIdMatches(whatsappDrafts.waMessageId, quoted)))
+    .limit(1);
+  return !!draft;
+}
+
 async function whichPartyAsked(db: Db, companyId: string, waMessageId: string) {
   const [q] = await db
     .select({ meta: whatsappOutbound.meta })
