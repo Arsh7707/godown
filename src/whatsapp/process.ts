@@ -474,7 +474,8 @@ async function afterReading(deps: AgentDeps, ev: EventRow, group: Group, sender:
   if (!user) throw new GiveUp("sender not found");
   const catalog = await loadCatalog(deps.db, user.companyId, user.stockId);
   const plans = drafts.map((d) => planFor(d, catalog));
-  if (group.autoApprove && canApproveByReply(user) && plans.length && plans.every((p) => p.allKnown)) {
+  // Never goods-in: a dispatch misread as one would put stock up with nobody looking.
+  if (group.autoApprove && canApproveByReply(user) && plans.length && plans.every((p) => p.allKnown) && !drafts.some((d) => d.kind === "stock")) {
     const r = await approveInChat(deps.db, user, drafts, "auto");
     if (!r.blocked.length) return `${label}:${drafts.length}:auto`;
     // Something didn't save after all (e.g. more sent than pending): shown for a person, like any reading.

@@ -339,6 +339,12 @@ describe("a firm's existing group through Periskope", () => {
     expect(texts.some((t) => t.startsWith("📝 New order …"))).toBe(false);
   });
 
+  it("auto-approve never covers goods in: the owner's own \"maal aaya\" still waits for an ok", async () => {
+    await db.update(s.whatsappGroups).set({ autoApprove: true });
+    await post({ group: GROUP, from: OWNER, text: "Maal aaya D-4012 50 pcs" });
+    expect((await db.select().from(s.whatsappDrafts))[0]).toMatchObject({ kind: "stock", state: "pending" });
+  });
+
   it("goods in from the chat: \"maal aaya\" → read-back → ok → stock up, one confirmation; cancel puts it back", async () => {
     const inStock = async () => (await stockLevels(db, co.company.id, [co.d4012.id])).get(`${co.d4012.id}|`)?.inStock ?? 0;
     const before = await inStock();
